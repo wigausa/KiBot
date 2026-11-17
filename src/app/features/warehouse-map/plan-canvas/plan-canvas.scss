@@ -77,6 +77,11 @@
   border-radius: var(--kibot-radius-6);
 }
 
+// Al dibujar, el lienzo ocupa casi toda la pantalla: es donde se trabaja.
+.lienzo--editable .lienzo__svg {
+  height: clamp(420px, 72vh, 1000px);
+}
+
 // La cuadricula tiene que verse: es la referencia de escala del plano.
 .ejes line {
   stroke: var(--kibot-fg-muted);

@@ -22,7 +22,7 @@
   </svg>
 </ng-template>
 
-<div class="lienzo" [class.lienzo--arrastrando]="arrastrando() !== null">
+<div class="lienzo" [class.lienzo--editable]="editable()" [class.lienzo--arrastrando]="arrastrando() !== null">
   @if (editable()) {
     <div class="paleta" role="toolbar" aria-label="Piezas del plano">
       <span class="paleta__titulo">Arrastra al plano:</span>

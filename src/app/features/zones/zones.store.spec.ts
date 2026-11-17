@@ -140,20 +140,19 @@ describe('ZonesStore', () => {
     expect(store.resaltadas().map((c) => c.rackId)).toEqual(['P1-P2-sup', 'P1-P2-sup']);
   });
 
-  it('una zona que ya usó un inventario queda fija: ni anclas precargadas ni se puede guardar', async () => {
+  it('una zona que ya usó un inventario se puede mover: precarga sus anclas, avisa y deja guardar', async () => {
     api.mapa.Zones = [{ IdZone: 10, Name: 'Cocina', Shape: 'rect', Points: [{ X: 0, Y: 10.25 }, { X: 3.56, Y: 18.5 }] }];
     api.enUso = [{ IdZone: 10, Inventories: ['Octubre'] }];
     await store.elegirPlano('map-1');
 
     store.elegirZona(10);
+    expect(store.desde()).not.toBeNull();
     store.desde.set('P1.1');
     store.hasta.set('P2.I');
 
-    expect(store.zonaFija()).toEqual(['Octubre']);
-    expect(store.puedeGuardarGeocerca()).toBeFalse();
+    expect(store.zonaEnUso()).toEqual(['Octubre']);
+    expect(store.puedeGuardarGeocerca()).toBeTrue();
     expect(store.zonasPintadas().find((z) => z.idZone === 10)?.fija).toBeTrue();
-    // Sigue resaltada la que tiene, para verla.
-    expect(store.resaltadas().length).toBeGreaterThan(0);
   });
 
   it('una zona usada pero sin geocerca en este plano se puede situar', async () => {
@@ -164,7 +163,7 @@ describe('ZonesStore', () => {
     store.desde.set('P1.1');
     store.hasta.set('P2.I');
 
-    expect(store.zonaFija()).toBeNull();
+    expect(store.zonaEnUso()).toBeNull();
     expect(store.puedeGuardarGeocerca()).toBeTrue();
   });
 

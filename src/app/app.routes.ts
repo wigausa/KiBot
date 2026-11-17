@@ -31,6 +31,12 @@ export const routes: Routes = [
         loadComponent: () => import('./features/inventories/inventories').then((m) => m.Inventories)
       },
       {
+        path: 'inventarios/:id/lecturas',
+        title: 'Lecturas del inventario · KiBot',
+        loadComponent: () =>
+          import('./features/inventory-readings/inventory-readings').then((m) => m.InventoryReadings)
+      },
+      {
         path: 'control',
         title: 'Control del recorrido · KiBot',
         loadComponent: () =>

@@ -237,3 +237,46 @@
 .plano {
   min-height: 24rem;
 }
+
+.lista__fila--elegida {
+  background: var(--kibot-surface-variant);
+}
+
+// El lápiz de cada geocerca: abre su edición.
+.lapiz {
+  --kibot-icon-size: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: var(--kibot-stroke-0) solid var(--kibot-line);
+  border-radius: var(--kibot-radius-6);
+  background: transparent;
+  color: var(--kibot-fg-muted);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--kibot-accent);
+    color: var(--kibot-accent-strong);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--kibot-accent);
+    outline-offset: 2px;
+  }
+}
+
+.lapiz--activo {
+  border-color: var(--kibot-accent);
+  background: var(--kibot-surface-variant);
+  color: var(--kibot-accent-strong);
+}
+
+.edicion {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--kibot-spacing-3);
+}

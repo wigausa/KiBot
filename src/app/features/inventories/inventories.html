@@ -82,17 +82,17 @@
   }
 </section>
 
-<!-- Una tarjeta de inventario: toda ella abre el detalle. -->
+<!-- Una tarjeta de inventario: toda ella abre sus lecturas (/inventarios/:id/lecturas). -->
 <ng-template #tarjeta let-i>
   <article
     class="tarjeta inventario"
     [class.inventario--cerrado]="!!i.EndDate"
     role="button"
     tabindex="0"
-    [attr.aria-label]="'Ver el recorrido de ' + i.Name"
-    (click)="verDetalle(i)"
-    (keydown.enter)="verDetalle(i)"
-    (keydown.space)="$event.preventDefault(); verDetalle(i)"
+    [attr.aria-label]="'Ver las lecturas de ' + i.Name"
+    (click)="abrirLecturas(i)"
+    (keydown.enter)="abrirLecturas(i)"
+    (keydown.space)="$event.preventDefault(); abrirLecturas(i)"
   >
     <div class="tarjeta__cabecera">
       <h3 class="inventario__nombre">{{ i.Name }}</h3>
@@ -114,26 +114,9 @@
         <dd>{{ zonasDe(i) }}</dd>
       </div>
     </dl>
-    <span class="inventario__ver">Ver recorrido →</span>
+    <span class="inventario__ver">Ver lecturas →</span>
   </article>
 </ng-template>
-
-<!-- ===================== DETALLE (panel) ===================== -->
-<kibot-drawer
-  [abierto]="detalle() !== null"
-  [ancho]="true"
-  [titulo]="detalle()?.Name ?? 'Inventario'"
-  [subtitulo]="detalle()?.EndDate ? 'Lo que se obtuvo del recorrido' : 'Lo que va del recorrido, al día'"
-  (cerrar)="detalle.set(null)"
->
-  <kibot-inventory-detail
-    [inventario]="detalle()"
-    (verEnControl)="irAControl($event)"
-    (buscar)="irABuscar($event)"
-    (editar)="editarDesdeDetalle($event)"
-    (cerrar)="cerrarDesdeDetalle($event)"
-  />
-</kibot-drawer>
 
 <!-- ===================== CREAR (panel) ===================== -->
 <kibot-drawer

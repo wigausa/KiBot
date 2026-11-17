@@ -36,16 +36,4 @@ export class WarehouseMapService {
   createFromPlan(plan: WarehousePlan): Promise<PlanSaveResult> {
     return firstValueFrom(this.http.post<PlanSaveResult>(`${this.baseUrl}/warehouseMap/plan`, plan));
   }
-
-  /**
-   * Guarda una versión nueva del mismo mapa.
-   *
-   * <p>Es el camino normal y no la excepción: se corrige una línea del plano y se vuelve a subir.
-   * Las geocercas las conserva el backend desde la versión vigente, porque el plano no las describe.</p>
-   */
-  saveVersionFromPlan(mapId: string, plan: WarehousePlan): Promise<PlanSaveResult> {
-    return firstValueFrom(
-      this.http.post<PlanSaveResult>(`${this.baseUrl}/warehouseMap/${mapId}/plan`, plan)
-    );
-  }
 }

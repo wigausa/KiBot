@@ -143,9 +143,10 @@ export class ZonesStore {
 
   /**
    * Si la zona elegida tiene ya geocerca en este plano y algún inventario la usó: los nombres de
-   * esos inventarios. Entonces no se puede mover; para otra superficie, otra zona.
+   * esos inventarios. Desde el 2026-11-13 se puede mover igual (opción A): los inventarios ya
+   * hechos no cambian, porque congelaron su versión; solo se avisa.
    */
-  readonly zonaFija = computed<readonly string[] | null>(() => {
+  readonly zonaEnUso = computed<readonly string[] | null>(() => {
     const id = this.zonaId();
     if (id === null || this.geocercaActual() === null) return null;
     return this._enUso().get(id) ?? null;
@@ -215,7 +216,6 @@ export class ZonesStore {
   readonly puedeGuardarGeocerca = computed(
     () =>
       this.zonaId() !== null &&
-      this.zonaFija() === null &&
       this.puntos() !== null &&
       !this.parInvalido() &&
       this.racksQueEntran() > 0 &&
@@ -459,8 +459,8 @@ export class ZonesStore {
   elegirZona(idZone: number | null): void {
     this.zonaId.set(idZone);
     this._guardado.set(OCIOSO);
-    // Una fija no se mueve: sin anclas elegidas, el lienzo no entra en modo geocerca.
-    const actual = this.zonaFija() === null ? this.geocercaActual() : null;
+    // Si ya tiene geocerca, se precargan sus anclas para moverla (también si está en uso).
+    const actual = this.geocercaActual();
     const par = actual ? anclasDeLaGeocerca(this.anclas(), actual) : null;
     this.desde.set(par?.[0].etiqueta ?? null);
     this.hasta.set(par?.[1].etiqueta ?? null);

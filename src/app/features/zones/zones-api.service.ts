@@ -9,8 +9,10 @@ import {
   ExternalZoneDraft,
   ManualZone,
   ManualZoneDraft,
+  DuplicateMapRequest,
   MapSaveResult,
   MapSummary,
+  MapVersionInfo,
   ZonaEnUso,
   ZoneOption
 } from './zones.models';
@@ -74,8 +76,39 @@ export class ZonesApiService {
     return firstValueFrom(this.http.get<ZoneOption[]>(`${this.baseUrl}/InventoryZone/ByCompany/${companyId}`));
   }
 
-  planosDeCompania(companyId: number): Promise<MapSummary[]> {
-    return firstValueFrom(this.http.get<MapSummary[]>(`${this.baseUrl}/warehouseMap/company/${companyId}`));
+  /** Los planos de la compañía. Sin los archivados, salvo `incluirArchivados`. */
+  planosDeCompania(companyId: number, incluirArchivados = false): Promise<MapSummary[]> {
+    const params: Record<string, string> = incluirArchivados ? { includeArchived: 'true' } : {};
+    return firstValueFrom(this.http.get<MapSummary[]>(`${this.baseUrl}/warehouseMap/company/${companyId}`, { params }));
+  }
+
+  /** Duplica un plano: con o sin geocercas, y con el dibujo editado si va `Plan`. */
+  duplicar(mapId: string, pedido: DuplicateMapRequest): Promise<MapSaveResult> {
+    return firstValueFrom(this.http.post<MapSaveResult>(`${this.baseUrl}/warehouseMap/${mapId}/duplicate`, pedido));
+  }
+
+  archivar(mapId: string): Promise<unknown> {
+    return firstValueFrom(this.http.post(`${this.baseUrl}/warehouseMap/${mapId}/archive`, {}));
+  }
+
+  desarchivar(mapId: string): Promise<unknown> {
+    return firstValueFrom(this.http.post(`${this.baseUrl}/warehouseMap/${mapId}/unarchive`, {}));
+  }
+
+  /** El historial: quién y cuándo, qué cambió y qué inventarios usan cada versión. */
+  versiones(mapId: string): Promise<MapVersionInfo[]> {
+    return firstValueFrom(this.http.get<MapVersionInfo[]>(`${this.baseUrl}/warehouseMap/${mapId}/versions`));
+  }
+
+  /** Restaura las geocercas de esa versión como una versión nueva. El dibujo no cambia. */
+  restaurar(mapId: string, version: number): Promise<MapSaveResult> {
+    return firstValueFrom(this.http.post<MapSaveResult>(`${this.baseUrl}/warehouseMap/${mapId}/version/${version}/restore`, {}));
+  }
+
+  /** La receta del plano (la vigente sin `version`), para duplicarlo editando el dibujo. */
+  receta<T>(mapId: string, version?: number): Promise<T> {
+    const params: Record<string, string> = version ? { version: String(version) } : {};
+    return firstValueFrom(this.http.get<T>(`${this.baseUrl}/warehouseMap/${mapId}/plan`, { params }));
   }
 
   /**

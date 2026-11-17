@@ -125,16 +125,18 @@ export class WarehouseMapStore {
     }
   }
 
-  async guardar(mapId?: string): Promise<void> {
+  /**
+   * Crea el plano. Con `guardarComo`, lo guarda otro (duplicar con el dibujo editado): el dibujo de
+   * un plano existente no se edita en sitio (2026-11-13), solo se crea uno nuevo.
+   */
+  async guardar(guardarComo?: (plan: WarehousePlan) => Promise<PlanSaveResult>): Promise<void> {
     const plan = this.leer();
     if (plan === null || !this.puedeGuardar()) return;
 
     this._guardado.set({ status: 'loading' });
 
     try {
-      const respuesta = mapId
-        ? await this.api.saveVersionFromPlan(mapId, plan)
-        : await this.api.createFromPlan(plan);
+      const respuesta = guardarComo ? await guardarComo(plan) : await this.api.createFromPlan(plan);
       this._guardado.set({ status: 'ready', value: respuesta });
     } catch (error) {
       this._guardado.set(this.fallo(error));

@@ -35,7 +35,8 @@ export type KiBotIconName =
   | 'play'
   | 'pause'
   | 'stop'
-  | 'dock';
+  | 'dock'
+  | 'pencil';
 
 @Component({
   selector: 'kibot-icon',
@@ -183,6 +184,12 @@ export type KiBotIconName =
 
         @case ('chevron-right') {
           <path d="m9.8 6 6 6-6 6" />
+        }
+
+        <!-- Editar: un lápiz en diagonal. -->
+        @case ('pencil') {
+          <path d="M15.6 4.4a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8L8.4 19.6 3.8 20.2l.6-4.6Z" />
+          <path d="m13.8 6.2 4 4" />
         }
       }
     </svg>

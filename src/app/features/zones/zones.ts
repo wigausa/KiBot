@@ -4,6 +4,7 @@ import { CompanyPicker } from '../../core/company/company-picker';
 import { CompanyStore } from '../../core/company/company.store';
 import { KiBotButton } from '../../shared/ui/kibot-button/kibot-button';
 import { KiBotErrorState } from '../../shared/ui/kibot-error-state/kibot-error-state';
+import { KiBotIcon } from '../../shared/ui/kibot-icon/kibot-icon';
 import { KiBotLoadingIndicator } from '../../shared/ui/kibot-loading-indicator/kibot-loading-indicator';
 import { KiBotSelect, KiBotSelectOpcion } from '../../shared/ui/kibot-select/kibot-select';
 import { rejillaDelMapa } from '../box-search/box-search';
@@ -23,7 +24,7 @@ import { PestanaDeZonas, ZonesStore } from './zones.store';
  */
 @Component({
   selector: 'kibot-zones',
-  imports: [CompanyPicker, KiBotButton, KiBotErrorState, KiBotLoadingIndicator, KiBotSelect, PlanCanvas],
+  imports: [CompanyPicker, KiBotButton, KiBotErrorState, KiBotIcon, KiBotLoadingIndicator, KiBotSelect, PlanCanvas],
   providers: [ZonesStore],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './zones.html',
@@ -52,17 +53,18 @@ export class Zones implements OnInit {
   protected readonly opcionesDeZona = computed<KiBotSelectOpcion[]>(() => {
     const z = this.store.zonas();
     if (z.status !== 'ready') return [];
-    // Las que ya están en el plano lo dicen: elegir una es mover su geocerca, no crear otra.
-    const situadas = new Set(this.store.zonasPintadas().map((p) => p.idZone));
-    return z.value.map((zona) => ({
-      id: zona.ID,
-      nombre: zona.NAME,
-      detalle: this.store.enUso().has(zona.ID) && situadas.has(zona.ID)
-        ? 'en uso · fija'
-        : situadas.has(zona.ID)
-          ? 'en el plano'
-          : null
-    }));
+    // Solo las que todavía no están en el plano: las situadas se editan con su lápiz, en la lista.
+    const situadas = this.situadas();
+    return z.value.filter((zona) => !situadas.has(zona.ID)).map((zona) => ({ id: zona.ID, nombre: zona.NAME }));
+  });
+
+  /** Las zonas que ya tienen geocerca en este plano. */
+  private readonly situadas = computed(() => new Set(this.store.zonasPintadas().map((p) => p.idZone)));
+
+  /** La geocerca que se está editando (se eligió con su lápiz), o null si se sitúa una zona nueva. */
+  protected readonly editando = computed(() => {
+    const id = this.store.zonaId();
+    return id === null ? null : (this.store.geocercasDelPlano().find((g) => g.idZone === id) ?? null);
   });
 
   protected readonly rejilla = computed(() => {

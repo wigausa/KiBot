@@ -28,6 +28,7 @@ const ENFOCABLES =
       <div
         #ventana
         class="ventana"
+        [class.ventana--compacta]="compacta()"
         role="dialog"
         aria-modal="true"
         [attr.aria-label]="titulo()"
@@ -79,6 +80,11 @@ const ENFOCABLES =
       }
     }
 
+    /* Para un formulario corto: tan alta y ancha como su contenido, no toda la pantalla. */
+    .ventana--compacta {
+      max-width: 36rem;
+      height: fit-content;
+    }
     .ventana__cabecera {
       display: flex;
       align-items: flex-start;
@@ -145,6 +151,8 @@ export class KiBotModal {
   readonly abierto = input(false);
   readonly titulo = input.required<string>();
   readonly subtitulo = input<string | null>(null);
+  /** Un formulario corto (p. ej. duplicar): la ventana se ajusta a su contenido. */
+  readonly compacta = input(false);
   readonly cerrar = output<void>();
 
   private readonly ventana = viewChild<ElementRef<HTMLElement>>('ventana');

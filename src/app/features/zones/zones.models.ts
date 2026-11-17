@@ -80,6 +80,47 @@ export interface MapSummary {
   Racks: number;
   Aisles: number;
   Zones: { IdZone: number; Name: string }[];
+  CreatedBy?: string | null;
+  /** Archivado: no se ofrece para inventarios nuevos (solo llega con `includeArchived`). */
+  Archived?: boolean;
+  /** Si guarda su receta: sin ella se puede duplicar, pero no editar el dibujo. */
+  HasPlan?: boolean;
+  DerivedFrom?: MapRef | null;
+}
+
+/** Un plano y una versión. */
+export interface MapRef {
+  MapId: string;
+  Version: number;
+  Name?: string | null;
+}
+
+/** Una versión de un plano, para el historial (`GET warehouseMap/{id}/versions`). */
+export interface MapVersionInfo {
+  Version: number;
+  CreatedAt: string;
+  CreatedBy: string | null;
+  Note: string | null;
+  RestoredFrom: number | null;
+  DerivedFrom: MapRef | null;
+  Current: boolean;
+  Racks: number;
+  Aisles: number;
+  Zones: number;
+  Geofences: number;
+  HasPlan: boolean;
+  /** Qué cambió respecto a la anterior, en palabras. */
+  Changes: string[];
+  /** Los inventarios que congelaron esta versión. */
+  Inventories: { IdInventory: string; Name: string; Open: boolean }[];
+}
+
+/** Lo que se pide al duplicar un plano. */
+export interface DuplicateMapRequest {
+  Name: string;
+  CopyZones: boolean;
+  /** La receta editada; sin ella se copia el dibujo tal cual. */
+  Plan?: unknown;
 }
 
 /** Lo que responde guardar una versión del plano. */

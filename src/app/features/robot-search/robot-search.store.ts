@@ -9,6 +9,7 @@ import { FalloDeOrden, RobotApiService, falloDeOrden } from '../robot/robot-api.
 import {
   RobotSearch,
   RobotSearchFound,
+  RobotSearchSummary,
   RobotStatusView,
   RobotTrack,
   codigosDe,
@@ -94,12 +95,19 @@ export class RobotSearchStore implements OnDestroy {
   private readonly _envio = signal<EstadoDeEnvio>(OCIOSO);
   private readonly _mapa = signal<Async<WarehouseMap>>(OCIOSO);
   private readonly _recorrido = signal<RobotTrack | null>(null);
+  private readonly _historial = signal<Async<RobotSearchSummary[]>>(OCIOSO);
+  /** Se retomó al entrar una búsqueda que seguía en marcha: para decirlo. */
+  private readonly _retomada = signal<RobotSearchSummary | null>(null);
 
   readonly planos = this._planos.asReadonly();
   readonly estadoRobot = this._estadoRobot.asReadonly();
   readonly busqueda = this._busqueda.asReadonly();
   readonly envio = this._envio.asReadonly();
   readonly mapa = this._mapa.asReadonly();
+  readonly historial = this._historial.asReadonly();
+  readonly retomada = this._retomada.asReadonly();
+  /** De dónde salió la búsqueda que se ve: lanzada o retomada en «Búsqueda», o elegida en el historial. */
+  readonly origen = signal<'busqueda' | 'historial' | null>(null);
 
   readonly planoId = signal<string | null>(null);
   readonly zonaId = signal<number | null>(null);
@@ -127,6 +135,12 @@ export class RobotSearchStore implements OnDestroy {
       .map((x) => ({ id: x.idPuerta, nombre: x.nombre }))
       .sort((a, b) => a.nombre.localeCompare(b.nombre));
   });
+
+  /** El nombre de un dispositivo por su id, aunque no sea de la compañía elegida (para el historial). */
+  nombreDelDispositivo(id: number): string | null {
+    const d = this._dispositivos();
+    return d.status === 'ready' ? (d.value.find((x) => x.idPuerta === id)?.nombre ?? null) : null;
+  }
 
   readonly codigos = computed(() => codigosDe(this.texto()));
   readonly invalidos = computed(() => this.codigos().filter((c) => !esCodigoValido(c)));
@@ -282,14 +296,78 @@ export class RobotSearchStore implements OnDestroy {
   // --- acciones ------------------------------------------------------------------------------
 
   async cargar(): Promise<void> {
-    await Promise.all([this.cargarPlanos(), this.cargarRobots()]);
+    await Promise.all([this.cargarPlanos(), this.cargarRobots(), this.cargarHistorial()]);
+    await this.retomar();
   }
 
-  /** La compañía cambió (o llegó después de abrir la pantalla): sus planos son otros. */
+  /** La compañía cambió (o llegó después de abrir la pantalla): sus planos y su historial son otros. */
   async alCambiarDeCompania(): Promise<void> {
     if (this.enMarcha()) return;
     this.elegirPlano(null);
-    await this.cargarPlanos();
+    await Promise.all([this.cargarPlanos(), this.cargarHistorial()]);
+    await this.retomar();
+  }
+
+  /** El historial de búsquedas de la compañía elegida. */
+  async cargarHistorial(): Promise<void> {
+    const compania = this.compania.companiaId();
+    if (compania === null) {
+      this._historial.set({ status: 'ready', value: [] });
+      return;
+    }
+    if (this._historial().status !== 'ready') this._historial.set({ status: 'loading' });
+    try {
+      const lista = await this.api.historialDeBusquedas(compania);
+      if (this.compania.companiaId() === compania) this._historial.set({ status: 'ready', value: lista });
+    } catch (error) {
+      this._historial.set({ status: 'error', ...apiFailure(error) });
+    }
+  }
+
+  /**
+   * Abre una búsqueda del historial: su resultado (plano con las cajas y la tabla) como cuando
+   * terminó. Si sigue en marcha, con su avance y refrescándose. No se abre otra mientras se está
+   * siguiendo una en marcha.
+   */
+  async abrir(searchId: string, desde: 'historial' | 'retomar' = 'historial'): Promise<void> {
+    if (this.enMarcha() && this._busqueda()?.SearchId !== searchId) return;
+    this.parar();
+    this._envio.set(OCIOSO);
+    this.elegida.set(null);
+    this._retomada.set(null);
+    try {
+      const b = await this.api.busqueda(searchId);
+      this._busqueda.set(b);
+      this._recorrido.set(null);
+      this.origen.set(desde === 'retomar' ? 'busqueda' : 'historial');
+      if (desde === 'retomar') {
+        // La retomada se sigue en «Búsqueda»: el formulario enseña de dónde salió (sin `elegirPlano`,
+        // que borraría el resultado).
+        if (b.MapId && this.planoActual(b.MapId)) this.planoId.set(b.MapId);
+        this.zonaId.set(b.IdZone);
+        this.robotId.set(b.IdDevice);
+      }
+      void this.cargarMapaDeLaBusqueda(b);
+      void this.api.recorridoDeBusqueda(searchId).then(
+        (r) => {
+          if (this._busqueda()?.SearchId === searchId) this._recorrido.set(r);
+        },
+        () => undefined
+      );
+      if (b.Status === 'Running') this.empezarRefresco();
+    } catch (error) {
+      this._envio.set({ status: 'error', ...falloDeOrden(error) });
+    }
+  }
+
+  /** Al entrar: si alguna búsqueda de la compañía sigue en marcha, se retoma (la más reciente). */
+  private async retomar(): Promise<void> {
+    if (this._busqueda() !== null) return;
+    const h = this._historial();
+    const enMarcha = h.status === 'ready' ? h.value.find((s) => s.Status === 'Running') : undefined;
+    if (!enMarcha) return;
+    await this.abrir(enMarcha.SearchId, 'retomar');
+    if (this._busqueda()?.SearchId === enMarcha.SearchId) this._retomada.set(enMarcha);
   }
 
   /** Viene de Buscar caja: plano, zona y código ya puestos. */
@@ -341,8 +419,11 @@ export class RobotSearchStore implements OnDestroy {
       this._busqueda.set(busqueda);
       this._recorrido.set(null);
       this._envio.set({ status: 'ready' });
+      this._retomada.set(null);
+      this.origen.set('busqueda');
       void this.cargarMapaDeLaBusqueda(busqueda);
       if (busqueda.Status === 'Running') this.empezarRefresco();
+      void this.cargarHistorial();
     } catch (error) {
       this._envio.set({ status: 'error', ...falloDeOrden(error) });
       // Rechazada por el robot: la búsqueda existe y queda como rechazada; se enseña tal cual.
@@ -363,7 +444,11 @@ export class RobotSearchStore implements OnDestroy {
       if (this._busqueda()?.SearchId !== actual.SearchId) return;
       this._busqueda.set(busqueda);
       if (recorrido) this._recorrido.set(recorrido);
-      if (busqueda.Status !== 'Running') this.parar();
+      if (busqueda.Status !== 'Running') {
+        this.parar();
+        // Terminó: el historial pasa a mostrarla cerrada, con lo que encontró.
+        if (actual.Status === 'Running') void this.cargarHistorial();
+      }
     } catch {
       // Un refresco fallido no borra lo que ya se ve: el siguiente lo vuelve a intentar.
     }
@@ -416,8 +501,17 @@ export class RobotSearchStore implements OnDestroy {
     return p.status === 'ready' ? p.value.find((m) => m.MapId === mapId) ?? null : null;
   }
 
+  /** Deja de mirar la búsqueda del historial: vuelve el plano del formulario, sin resultado. */
+  cerrarVista(): void {
+    if (this.enMarcha()) return;
+    this.limpiarResultado();
+    void this.cargarPlanoVigente();
+  }
+
   private limpiarResultado(): void {
     this.parar();
+    this._retomada.set(null);
+    this.origen.set(null);
     this._busqueda.set(null);
     this._recorrido.set(null);
     this._envio.set(OCIOSO);

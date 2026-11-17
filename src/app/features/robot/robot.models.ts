@@ -563,6 +563,66 @@ export interface RobotSearch {
   Missing: RobotSearchTarget[];
 }
 
+/** Una fila del historial de búsquedas (`GET robot/searches`); el detalle es `RobotSearch`. */
+export interface RobotSearchSummary {
+  SearchId: string;
+  IdDevice: number;
+  MapId: string | null;
+  /** El nombre vigente del plano. */
+  MapName: string | null;
+  MapVersion: number | null;
+  IdZone: number;
+  ZoneName: string | null;
+  Status: RobotSearchStatus;
+  EndReason: string | null;
+  /** Quién la pidió (nombre); nulo en las búsquedas que no lo guardaron. */
+  RequestedBy: string | null;
+  StartedAt: string;
+  EndedAt: string | null;
+  /** Cuántos códigos se buscaron. */
+  Total: number;
+  /** Cuántos se encontraron (en vivo si sigue en marcha). */
+  FoundCount: number;
+}
+
+// --- Lecturas del inventario (GET inventory/{id}/robot/boxes) -----------------------------------
+
+/** Dónde quedó una caja del inventario al consolidar. Los nulos no viajan (son ~15.000 filas). */
+export interface RobotInventoryBox {
+  Epc: string;
+  /** El USDA que lleva el EPC; sin él, se enseña el EPC. */
+  Code?: string | null;
+  /** Nula = sin zona; `ZoneIssue` dice por qué. */
+  IdZone?: number | null;
+  ZoneIssue?: string | null;
+  Status: 'Resolved' | 'Ambiguous';
+  AisleNumber?: number | null;
+  /** `left` o `right`. */
+  RackSide?: string | null;
+  Tramo?: string | null;
+  Segment?: number | null;
+  RackId?: string | null;
+  Readings: number;
+  MeanRssi?: number | null;
+  Confidence: number;
+  FirstReadAt?: string | null;
+}
+
+export interface RobotInventoryBoxes {
+  IdInventory: string;
+  MapId: string | null;
+  MapVersion: number | null;
+  /** Cuándo se consolidó por última vez. */
+  ConsolidatedAt: string | null;
+  Items: RobotInventoryBox[];
+}
+
+/** Cuántas cajas tiene una zona del inventario; `IdZone` nulo = sin zona. */
+export interface RobotInventoryZoneCount {
+  IdZone: number | null;
+  Count: number;
+}
+
 /** Una vez que una búsqueda vio una caja (en Buscar caja). */
 export interface RobotSearchSighting {
   SearchId: string;
