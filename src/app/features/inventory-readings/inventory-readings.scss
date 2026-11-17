@@ -1,0 +1,240 @@
+// Solo tokens de KiBot. Página, tarjeta, campo, insignias y enlace son los compartidos (src/styles/_ui.scss).
+
+.lecturas h1 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--kibot-spacing-3);
+}
+
+.volver {
+  display: inline-block;
+  margin-bottom: var(--kibot-spacing-1);
+  color: var(--kibot-accent-strong);
+  font-size: var(--kibot-font-size-subtitle);
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.consulta,
+.filtros,
+.tabla-lecturas {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kibot-spacing-3);
+}
+
+.consulta__fila {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--kibot-spacing-3);
+}
+
+.consulta__zonas {
+  flex: 1 1 24rem;
+}
+
+.filtros__fila {
+  display: grid;
+  grid-template-columns: minmax(14rem, 2fr) repeat(4, minmax(9rem, 1fr));
+  gap: var(--kibot-spacing-3);
+
+  @media (max-width: 64rem) {
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  }
+}
+
+.filtros__activos {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--kibot-spacing-2);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kibot-spacing-1);
+  padding: var(--kibot-spacing-1) var(--kibot-spacing-3);
+  border: var(--kibot-stroke-0) solid var(--kibot-accent);
+  border-radius: var(--kibot-radius-full);
+  background: var(--kibot-surface-variant);
+  color: var(--kibot-fg);
+  font: inherit;
+  font-size: var(--kibot-font-size-subtitle);
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--kibot-accent);
+    outline-offset: 2px;
+  }
+}
+
+.aviso {
+  margin: 0;
+  font-size: var(--kibot-font-size-subtitle);
+  color: var(--kibot-warning-text);
+}
+
+.leyenda {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kibot-spacing-2);
+  margin: var(--kibot-spacing-2) 0 0;
+  font-size: var(--kibot-font-size-subtitle);
+  color: var(--kibot-fg-muted);
+}
+
+.leyenda__nota {
+  margin-left: auto;
+}
+
+.leyenda__punto {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: var(--kibot-radius-full);
+  margin-left: var(--kibot-spacing-2);
+}
+
+.leyenda__punto--alta,
+.numero--alta {
+  background: var(--kibot-success);
+}
+
+.leyenda__punto--media,
+.numero--media {
+  background: var(--kibot-warning);
+}
+
+.leyenda__punto--baja,
+.numero--baja {
+  background: var(--kibot-error);
+}
+
+.resumen {
+  margin: 0;
+  color: var(--kibot-fg);
+}
+
+.tabla-envoltura {
+  overflow-x: auto;
+}
+
+.tabla {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--kibot-font-size-subtitle);
+
+  th,
+  td {
+    padding: var(--kibot-spacing-2) var(--kibot-spacing-3);
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: var(--kibot-stroke-0) solid var(--kibot-line);
+  }
+
+  th {
+    font-weight: var(--kibot-font-weight-bold);
+    color: var(--kibot-fg-muted);
+    background: var(--kibot-surface-variant);
+  }
+}
+
+.tabla__numero {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabla__fila--pulsable {
+  cursor: pointer;
+
+  &:hover td {
+    background: var(--kibot-surface-variant);
+  }
+}
+
+.tabla__fila--elegida td {
+  background: var(--kibot-surface-variant);
+  font-weight: var(--kibot-font-weight-bold);
+}
+
+.numero {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.75rem;
+  height: 1.5rem;
+  padding: 0 var(--kibot-spacing-1);
+  border-radius: var(--kibot-radius-full);
+  color: var(--kibot-surface);
+  font-weight: var(--kibot-font-weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.codigo {
+  display: block;
+  font-weight: var(--kibot-font-weight-bold);
+}
+
+.epc {
+  display: block;
+  color: var(--kibot-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.paginacion {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--kibot-spacing-2);
+  font-size: var(--kibot-font-size-subtitle);
+  color: var(--kibot-fg-muted);
+
+  select {
+    margin-left: var(--kibot-spacing-2);
+    padding: var(--kibot-spacing-1) var(--kibot-spacing-2);
+    border: var(--kibot-stroke-0) solid var(--kibot-line);
+    border-radius: var(--kibot-radius-6);
+    background: var(--kibot-surface);
+    color: var(--kibot-fg);
+    font: inherit;
+  }
+}
+
+.paginacion__rango {
+  margin-left: auto;
+}
+
+.paginacion__boton {
+  min-width: 2rem;
+  height: 2rem;
+  padding: 0 var(--kibot-spacing-2);
+  border: var(--kibot-stroke-0) solid var(--kibot-line);
+  border-radius: var(--kibot-radius-6);
+  background: var(--kibot-surface);
+  color: var(--kibot-fg);
+  font: inherit;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    border-color: var(--kibot-accent);
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+}
+
+.paginacion__boton--actual {
+  border-color: var(--kibot-accent);
+  background: var(--kibot-surface-variant);
+  color: var(--kibot-accent-strong);
+  font-weight: var(--kibot-font-weight-bold);
+}

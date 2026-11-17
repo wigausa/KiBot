@@ -1,5 +1,5 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, effect, inject, untracked } from '@angular/core';
-import { DatePipe } from '@angular/common';
+import { ChangeDetectionStrategy, Component, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
+import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { ActivatedRoute } from '@angular/router';
 
 import { CompanyPicker } from '../../core/company/company-picker';
@@ -10,8 +10,9 @@ import { KiBotErrorState } from '../../shared/ui/kibot-error-state/kibot-error-s
 import { KiBotIcon } from '../../shared/ui/kibot-icon/kibot-icon';
 import { KiBotLoadingIndicator } from '../../shared/ui/kibot-loading-indicator/kibot-loading-indicator';
 import { KiBotSelect, KiBotSelectOpcion } from '../../shared/ui/kibot-select/kibot-select';
+import { KiBotTab, KiBotTabs } from '../../shared/ui/kibot-tabs/kibot-tabs';
 import { rejillaDelMapa } from '../box-search/box-search';
-import { textoDeFinDeZona } from '../robot/robot.models';
+import { RobotSearchStatus, textoDeBusqueda, textoDeFinDeZona } from '../robot/robot.models';
 import { PlanCanvas } from '../warehouse-map/plan-canvas/plan-canvas';
 import { RobotSearchStore } from './robot-search.store';
 
@@ -24,7 +25,7 @@ import { RobotSearchStore } from './robot-search.store';
  */
 @Component({
   selector: 'kibot-robot-search',
-  imports: [CompanyPicker, KiBotButton, KiBotErrorState, KiBotIcon, KiBotLoadingIndicator, KiBotSelect, PlanCanvas, DatePipe],
+  imports: [CompanyPicker, KiBotButton, KiBotErrorState, KiBotIcon, KiBotLoadingIndicator, KiBotSelect, KiBotTabs, PlanCanvas, DatePipe, NgTemplateOutlet],
   providers: [RobotSearchStore],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './robot-search.html',
@@ -36,6 +37,21 @@ export class RobotSearchPage implements OnInit {
   private readonly confirmador = inject(KiBotConfirm);
   private readonly compania = inject(CompanyStore);
   private iniciado = false;
+
+  /** Dos pestañas: la búsqueda (formulario y resultado) y el historial. */
+  protected readonly pestanas: readonly KiBotTab[] = [
+    { id: 'busqueda', label: 'Búsqueda' },
+    { id: 'historial', label: 'Historial' }
+  ];
+  protected readonly tab = signal<'busqueda' | 'historial'>('busqueda');
+
+  protected irA(tab: string): void {
+    this.tab.set(tab === 'historial' ? 'historial' : 'busqueda');
+    // La que se miraba en el historial no se arrastra a «Búsqueda»: allí, el formulario limpio.
+    if (tab !== 'historial' && this.store.origen() === 'historial') this.store.cerrarVista();
+    // Al pasar al historial se pide de nuevo: puede haber terminado alguna desde la última vez.
+    if (tab === 'historial') void this.store.cargarHistorial();
+  }
 
   constructor() {
     // Los planos son de la compañía elegida, que puede llegar o cambiar con la pantalla abierta.
@@ -106,6 +122,22 @@ export class RobotSearchPage implements OnInit {
     a.download = `busqueda-${(b?.ZoneName ?? 'robot').replace(/\s+/g, '-').toLowerCase()}-${(b?.StartedAt ?? '').slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  /** El nombre del robot por su id; si ya no está en la lista, su número. */
+  protected nombreDelRobot(id: number): string {
+    return this.store.nombreDelDispositivo(id) ?? `Robot ${id}`;
+  }
+
+  protected estadoDeBusqueda(estado: RobotSearchStatus): string {
+    return textoDeBusqueda(estado);
+  }
+
+  /** Abre una búsqueda del historial y lleva la vista a su resultado. */
+  protected async abrirDelHistorial(searchId: string): Promise<void> {
+    await this.store.abrir(searchId, 'historial');
+    if (this.store.busqueda()?.SearchId !== searchId) return;
+    setTimeout(() => document.getElementById('busqueda-abierta')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   }
 
   protected fin(motivo: string | null): string {

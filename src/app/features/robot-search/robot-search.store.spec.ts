@@ -8,6 +8,7 @@ import { Device } from '../inventories/inventories.models';
 import { RobotApiService } from '../robot/robot-api.service';
 import {
   RobotSearch,
+  RobotSearchSummary,
   RobotStatusView,
   codigosDe,
   esCodigoValido,
@@ -77,7 +78,18 @@ const encontrada = {
   FirstSeenAt: '2026-11-12T15:01:00Z', LastSeenAt: '2026-11-12T15:02:00Z', Confidence: 0.92, Status: 'Resolved' as const
 };
 
+function resumen(cambios: Partial<RobotSearchSummary> = {}): RobotSearchSummary {
+  return {
+    SearchId: 'h-1', IdDevice: 39, MapId: 'mapa-1', MapName: 'Plano Prueba 7K', MapVersion: 8, IdZone: 26,
+    ZoneName: 'ZonaPrueba1', Status: 'Done', EndReason: 'COMPLETED', RequestedBy: 'Ana',
+    StartedAt: '2026-11-12T15:00:00Z', EndedAt: '2026-11-12T15:20:00Z', Total: 2, FoundCount: 1,
+    ...cambios
+  };
+}
+
 class ApiFalsa {
+  historial: RobotSearchSummary[] = [];
+  pedidasDeHistorial = 0;
   enviadas: { robot: number; mapa: string; zona: number; codigos: readonly string[] }[] = [];
   respuestas: RobotSearch[] = [];
   ordenes: string[] = [];
@@ -92,6 +104,11 @@ class ApiFalsa {
 
   async busqueda(): Promise<RobotSearch> {
     return this.respuestas.shift() ?? busqueda();
+  }
+
+  async historialDeBusquedas(): Promise<RobotSearchSummary[]> {
+    this.pedidasDeHistorial++;
+    return this.historial;
   }
 
   async recorridoDeBusqueda(): Promise<null> {
@@ -232,6 +249,55 @@ describe('RobotSearchStore (sin inventario)', () => {
     expect(store.envio().status).toBe('error');
     expect(store.busqueda()?.Status).toBe('Rejected');
   });
+
+  it('carga el historial de la compañía al entrar', async () => {
+    api.historial = [resumen(), resumen({ SearchId: 'h-2' })];
+    await store.cargarHistorial();
+    const h = store.historial();
+    expect(h.status === 'ready' ? h.value.map((x) => x.SearchId) : []).toEqual(['h-1', 'h-2']);
+  });
+
+  it('abrir una búsqueda terminada enseña su resultado sin quedarse refrescando', async () => {
+    api.respuestas = [busqueda({ SearchId: 'h-1', Status: 'Done', Found: [encontrada], Missing: [], Total: 1 })];
+    await store.abrir('h-1');
+    expect(store.busqueda()?.SearchId).toBe('h-1');
+    expect(store.terminada()).toBeTrue();
+    expect(store.marcadores().length).toBe(1);
+    // Se mira en el historial: el formulario de «Búsqueda» no cambia.
+    expect(store.origen()).toBe('historial');
+    expect(store.planoId()).toBeNull();
+    store.cerrarVista();
+    expect(store.busqueda()).toBeNull();
+  });
+
+  it('al entrar retoma la búsqueda que sigue en marcha', async () => {
+    api.historial = [resumen({ SearchId: 'h-9', Status: 'Running', EndReason: null }), resumen()];
+    api.respuestas = [busqueda({ SearchId: 'h-9' })];
+    await store.cargar();
+    expect(store.busqueda()?.SearchId).toBe('h-9');
+    expect(store.enMarcha()).toBeTrue();
+    expect(store.retomada()?.SearchId).toBe('h-9');
+    expect(store.origen()).toBe('busqueda');
+    expect(store.zonaId()).toBe(26);
+  });
+
+  it('no abre otra búsqueda mientras se sigue una en marcha', async () => {
+    await listo();
+    await store.buscar();
+    expect(store.enMarcha()).toBeTrue();
+    await store.abrir('otra');
+    expect(store.busqueda()?.SearchId).toBe('b-1');
+  });
+
+  it('cuando una búsqueda termina, el historial se vuelve a pedir', async () => {
+    await listo();
+    await store.buscar();
+    const antes = api.pedidasDeHistorial;
+    api.respuestas = [busqueda({ Status: 'Done', EndReason: 'COMPLETED' })];
+    await store.refrescar();
+    expect(api.pedidasDeHistorial).toBe(antes + 1);
+  });
+
 });
 
 describe('formato de la búsqueda', () => {

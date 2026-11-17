@@ -5,7 +5,6 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { CompanyPicker } from '../../core/company/company-picker';
 import { CompanyStore } from '../../core/company/company.store';
 import { KiBotButton } from '../../shared/ui/kibot-button/kibot-button';
-import { KiBotConfirm } from '../../shared/ui/kibot-confirm/kibot-confirm';
 import { KiBotDrawer } from '../../shared/ui/kibot-drawer/kibot-drawer';
 import { KiBotErrorState } from '../../shared/ui/kibot-error-state/kibot-error-state';
 import { KiBotLoadingIndicator } from '../../shared/ui/kibot-loading-indicator/kibot-loading-indicator';
@@ -14,7 +13,6 @@ import { KiBotSelect, KiBotSelectOpcion } from '../../shared/ui/kibot-select/kib
 import { RobotContextStore } from '../robot/robot-context.store';
 import { Inventory } from './inventories.models';
 import { Elegible, InventoriesStore } from './inventories.store';
-import { InventoryDetail } from './inventory-detail';
 
 /**
  * Inventarios del robot: la lista de la compañía, y crear, editar o cerrar uno.
@@ -33,7 +31,6 @@ import { InventoryDetail } from './inventory-detail';
     KiBotLoadingIndicator,
     KiBotMultiselect,
     KiBotSelect,
-    InventoryDetail,
     NgTemplateOutlet,
     DatePipe,
     RouterLink
@@ -47,13 +44,10 @@ export class Inventories implements OnInit {
   protected readonly store = inject(InventoriesStore);
   private readonly companias = inject(CompanyStore);
   private readonly contexto = inject(RobotContextStore);
-  private readonly confirmar = inject(KiBotConfirm);
   private readonly router = inject(Router);
   private readonly ruta = inject(ActivatedRoute);
 
   protected readonly creando = signal(false);
-  /** El inventario cuyo recorrido se mira en el panel de detalle. */
-  protected readonly detalle = signal<Inventory | null>(null);
 
   // Lo que se ofrece en los multiselect: lo ocupado va deshabilitado con su motivo.
   /** Los planos de la compañía: «v3» a la derecha y, el que ya está en otro inventario, apagado. */
@@ -77,16 +71,32 @@ export class Inventories implements OnInit {
     return ids.map(Number);
   }
 
+  /** Desde «Lecturas del inventario» se vuelve con ?editar=<id>: se abre su edición en cuanto esté la lista. */
+  private editarPendiente: string | null = null;
+
   constructor() {
     effect(() => {
       this.companias.companiaId();
       untracked(() => void this.store.cargar());
+    });
+    effect(() => {
+      const lista = this.store.inventarios();
+      const id = this.editarPendiente;
+      if (id === null || lista.status !== 'ready') return;
+      const inv = lista.value.find((i) => i._id === id);
+      this.editarPendiente = null;
+      if (inv) untracked(() => void this.store.abrirEdicion(inv));
     });
   }
 
   ngOnInit(): void {
     void this.companias.cargar();
     // Desde Control («Nuevo inventario») se llega con ?nuevo=1: el panel ya abierto.
+    const editar = this.ruta.snapshot.queryParamMap.get('editar');
+    if (editar) {
+      this.editarPendiente = editar;
+      void this.router.navigate([], { relativeTo: this.ruta, queryParams: { editar: null }, replaceUrl: true });
+    }
     if (this.ruta.snapshot.queryParamMap.get('nuevo')) {
       this.creando.set(true);
       void this.router.navigate([], { relativeTo: this.ruta, queryParams: { nuevo: null }, replaceUrl: true });
@@ -133,46 +143,9 @@ export class Inventories implements OnInit {
     }
   }
 
-  protected async cerrarInventario(inventario: Inventory): Promise<void> {
-    const si = await this.confirmar.preguntar({
-      titulo: `¿Cerrar «${inventario.Name}»?`,
-      mensaje: 'Un inventario cerrado no se puede reabrir. Sus resultados se pueden seguir consultando en Buscar.',
-      aceptar: 'Cerrar inventario',
-      peligro: true
-    });
-    if (!si) return;
-    await this.store.cerrarYa(inventario);
-    void this.contexto.cargar(true);
-  }
-
-  protected verDetalle(inventario: Inventory): void {
-    this.detalle.set(inventario);
-  }
-
-  /** Fija el inventario (y su robot) como el que se mira, y abre Control o Buscar. */
-  protected async irAControl(inventario: Inventory): Promise<void> {
-    await this.fijarContexto(inventario);
-    void this.router.navigate(['/control']);
-  }
-
-  protected async irABuscar(inventario: Inventory): Promise<void> {
-    await this.fijarContexto(inventario);
-    void this.router.navigate(['/buscar']);
-  }
-
-  protected editarDesdeDetalle(inventario: Inventory): void {
-    this.detalle.set(null);
-    void this.store.abrirEdicion(inventario);
-  }
-
-  protected async cerrarDesdeDetalle(inventario: Inventory): Promise<void> {
-    await this.cerrarInventario(inventario);
-    if (this.store.cierre().status === 'ready') this.detalle.set(null);
-  }
-
-  private async fijarContexto(inventario: Inventory): Promise<void> {
-    await this.contexto.cargar();
-    this.contexto.elegirInventario(inventario._id);
+  /** La tarjeta abre la pantalla de lecturas (2026-11-17: sustituye al panel lateral de detalle). */
+  protected abrirLecturas(inventario: Inventory): void {
+    void this.router.navigate(['/inventarios', inventario._id, 'lecturas']);
   }
 
   protected robotsDe(inventario: Inventory): string {

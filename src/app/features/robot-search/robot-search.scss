@@ -232,3 +232,27 @@
   color: var(--kibot-fg-muted);
   font-variant-numeric: tabular-nums;
 }
+
+// El historial de búsquedas, al final de la pantalla.
+.historial {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kibot-spacing-3);
+}
+
+.historial__cabecera {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kibot-spacing-3);
+}
+
+.historial__titulo {
+  margin: 0;
+  font-size: var(--kibot-font-size-heading4);
+  font-weight: var(--kibot-font-weight-bold);
+}
+
+.historial__motivo {
+  display: block;
+}

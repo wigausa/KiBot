@@ -1,0 +1,236 @@
+<section class="pagina lecturas">
+  <header class="pagina__cabecera">
+    <div>
+      <a class="volver" routerLink="/inventarios">‹ Inventarios</a>
+      <h1>{{ store.inv()?.Name ?? 'Lecturas del inventario' }}</h1>
+      <p class="pagina__nota">Dónde quedó cada caja de las zonas que consultes. Los filtros trabajan sobre lo ya consultado.</p>
+    </div>
+  </header>
+
+  @switch (store.inventario().status) {
+    @case ('loading') {
+      <kibot-loading-indicator label="Cargando el inventario" />
+    }
+    @case ('error') {
+      @if (store.inventario(); as e) {
+        @if (e.status === 'error') {
+          <kibot-error-state [message]="e.message" [details]="e.details" [showRetry]="false" />
+        }
+      }
+    }
+    @case ('ready') {
+      @if (store.inv(); as inv) {
+        <!-- Los datos generales: el mismo detalle que mostraba el panel de Inventarios. -->
+        <div class="tarjeta">
+          <kibot-inventory-detail
+            [inventario]="inv"
+            (verEnControl)="irAControl($event)"
+            (buscar)="irABuscar($event)"
+            (editar)="editar($event)"
+            (cerrar)="cerrar($event)"
+          />
+          @if (cierre(); as c) {
+            @if (c.status === 'error') {
+              <kibot-error-state [message]="c.message" [details]="c.details" [showRetry]="false" />
+            }
+          }
+        </div>
+
+        <!-- 1 · Consulta: la única llamada con datos. -->
+        <div class="tarjeta consulta">
+          <h2 class="tarjeta__titulo">Consulta</h2>
+          <div class="consulta__fila">
+            <div class="campo consulta__zonas">
+              <span class="campo__etiqueta">Zonas</span>
+              <kibot-multiselect
+                etiqueta="Zonas"
+                placeholder="Elige una o varias zonas (con su número de cajas)"
+                [opciones]="store.opcionesDeZona()"
+                [seleccionadas]="store.zonasElegidas()"
+                (cambia)="elegirZonas($event)"
+              />
+            </div>
+            <kibot-button [disabled]="!store.puedeConsultar()" [busy]="store.consulta().status === 'loading'" (pressed)="store.consultar()">
+              Consultar
+            </kibot-button>
+          </div>
+          @if (store.consulta(); as c) {
+            @if (c.status === 'ready') {
+              <p class="dato">
+                {{ store.resumen().traidas | number }} cajas de {{ store.consultadas().length }}
+                {{ store.consultadas().length === 1 ? 'zona' : 'zonas' }}
+                @if (c.value.ConsolidatedAt) { · último cálculo {{ c.value.ConsolidatedAt | date: 'd MMM y, HH:mm' }} }
+              </p>
+              @if (!inv.EndDate) {
+                <p class="aviso">El inventario sigue abierto: son los datos del último cálculo, que se actualiza al consolidar cada recorrido.</p>
+              }
+            }
+            @if (c.status === 'error') {
+              <kibot-error-state [message]="c.message" [details]="c.details" (retry)="store.consultar()" />
+            }
+          }
+        </div>
+
+        @if (store.consulta().status === 'loading') {
+          <kibot-loading-indicator label="Trayendo las cajas" />
+        }
+
+        @if (store.consulta().status === 'ready') {
+          <!-- 2 · Filtros activos: sobre lo ya traído, sin volver a pedir. -->
+          <div class="tarjeta filtros">
+            <h2 class="tarjeta__titulo">Filtros</h2>
+            <div class="filtros__fila">
+              <label class="campo filtros__buscador">
+                <span class="campo__etiqueta">EPC o código</span>
+                <input class="campo__control" type="search" placeholder="FSZWWR o 46535A…" [value]="store.filtros().texto" (input)="alEscribir($event)" />
+              </label>
+              <div class="campo">
+                <span class="campo__etiqueta">Pasillo</span>
+                <kibot-select etiqueta="Pasillo" placeholder="Todos" [permitirNinguna]="true" [opciones]="opcionesDePasillo()"
+                  [seleccionada]="store.filtros().pasillo" (cambia)="fijar('pasillo', $event)" />
+              </div>
+              <div class="campo">
+                <span class="campo__etiqueta">Lado</span>
+                <kibot-select etiqueta="Lado" placeholder="Todos" [permitirNinguna]="true" [opciones]="opcionesDeLado"
+                  [seleccionada]="store.filtros().lado" (cambia)="fijar('lado', $event)" />
+              </div>
+              <div class="campo">
+                <span class="campo__etiqueta">Estado</span>
+                <kibot-select etiqueta="Estado" placeholder="Todos" [permitirNinguna]="true" [opciones]="opcionesDeEstado"
+                  [seleccionada]="store.filtros().estado" (cambia)="fijar('estado', $event)" />
+              </div>
+              <div class="campo">
+                <span class="campo__etiqueta">Confianza</span>
+                <kibot-select etiqueta="Confianza" placeholder="Todas" [permitirNinguna]="true" [opciones]="opcionesDeConfianza"
+                  [seleccionada]="store.filtros().confianza" (cambia)="fijar('confianza', $event)" />
+              </div>
+            </div>
+            <div class="filtros__activos">
+              @for (f of store.filtrosActivos(); track f.clave) {
+                <button type="button" class="chip" [attr.aria-label]="'Quitar el filtro ' + f.texto" (click)="store.quitarFiltro(f.clave)">
+                  {{ f.texto }} <span aria-hidden="true">✕</span>
+                </button>
+              }
+              <span class="dato">{{ store.resumen().total | number }} de {{ store.resumen().traidas | number }} cajas</span>
+              @if (store.filtrosActivos().length > 0) {
+                <button type="button" class="enlace" (click)="store.limpiarFiltros()">Limpiar filtros</button>
+              }
+            </div>
+          </div>
+
+          <!-- 3 · El plano: las zonas consultadas y las cajas de la página. -->
+          @if (store.mapa(); as m) {
+            @if (m.status === 'ready' && rejilla(); as r) {
+              <div class="tarjeta plano">
+                <plan-canvas
+                  [map]="m.value"
+                  [rejilla]="r"
+                  [editable]="false"
+                  [zonas]="store.zonasPintadas()"
+                  [marcadores]="store.marcadores()"
+                  (marcadorPulsado)="alPulsarMarca($event)"
+                />
+                <p class="leyenda">
+                  <span class="leyenda__punto leyenda__punto--alta"></span> Confianza alta
+                  <span class="leyenda__punto leyenda__punto--media"></span> Media
+                  <span class="leyenda__punto leyenda__punto--baja"></span> Baja o ambigua
+                  <span class="leyenda__nota">Marcas: solo las cajas de esta página.</span>
+                </p>
+              </div>
+            }
+          }
+
+          <!-- 4 · La tabla, paginada. -->
+          <div class="tarjeta tabla-lecturas">
+            <p class="resumen">
+              <strong>{{ store.resumen().total | number }}</strong> cajas ·
+              <strong>{{ store.resumen().ubicadas | number }}</strong> ubicadas ·
+              <strong>{{ store.resumen().ambiguas | number }}</strong> ambiguas
+            </p>
+
+            @if (store.resumen().total === 0) {
+              <p class="dato">Ninguna caja cumple los filtros.</p>
+            } @else {
+              <div class="tabla-envoltura">
+                <table class="tabla">
+                  <thead>
+                    <tr>
+                      <th scope="col">N.º</th>
+                      <th scope="col">Código</th>
+                      <th scope="col">Zona</th>
+                      <th scope="col">Estado</th>
+                      <th scope="col">Pasillo</th>
+                      <th scope="col">Lado</th>
+                      <th scope="col">Tramo</th>
+                      <th scope="col">Segmento</th>
+                      <th scope="col">Estantería</th>
+                      <th scope="col" class="tabla__numero">Lecturas</th>
+                      <th scope="col" class="tabla__numero">Señal</th>
+                      <th scope="col">Confianza</th>
+                      <th scope="col">Visto</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (f of store.filas(); track f.epc) {
+                      <tr
+                        [id]="'lectura-' + f.numero"
+                        class="tabla__fila--pulsable"
+                        [class.tabla__fila--elegida]="store.elegida() === f.epc"
+                        (click)="elegirFila(f.epc)"
+                      >
+                        <td><span class="numero" [class]="'numero numero--' + f.nivel">{{ f.numero }}</span></td>
+                        <td>
+                          <span class="codigo">{{ f.codigo ?? f.epc }}</span>
+                          @if (f.codigo) {
+                            <span class="epc">{{ f.epc }}</span>
+                          }
+                        </td>
+                        <td>{{ f.zona }}</td>
+                        <td>
+                          <span class="insignia" [class.insignia--ok]="f.estado === 'Ubicada'" [class.insignia--aviso]="f.estado === 'Ambigua'">{{ f.estado }}</span>
+                        </td>
+                        <td>{{ f.pasillo }}</td>
+                        <td>{{ f.lado }}</td>
+                        <td>{{ f.tramo }}</td>
+                        <td>{{ f.segmento }}</td>
+                        <td>{{ f.estanteria }}</td>
+                        <td class="tabla__numero">{{ f.lecturas }}</td>
+                        <td class="tabla__numero">{{ f.senal }}</td>
+                        <td>{{ f.confianza }}</td>
+                        <td>{{ f.visto ? (f.visto | date: 'd MMM, HH:mm') : '—' }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+
+              <nav class="paginacion" aria-label="Páginas de la tabla">
+                <label class="paginacion__por-pagina">
+                  Filas por página
+                  <select [value]="store.porPagina()" (change)="store.fijarPorPagina(+$any($event.target).value)">
+                    @for (n of filasPorPagina; track n) {
+                      <option [value]="n" [selected]="n === store.porPagina()">{{ n }}</option>
+                    }
+                  </select>
+                </label>
+                <span class="paginacion__rango">{{ store.rango().desde | number }}–{{ store.rango().hasta | number }} de {{ store.rango().total | number }}</span>
+                <button type="button" class="paginacion__boton" aria-label="Página anterior" [disabled]="store.paginaActual() === 1"
+                  (click)="store.irAPagina(store.paginaActual() - 1)">‹</button>
+                @for (p of paginas(); track $index) {
+                  @if (p === null) {
+                    <span class="paginacion__salto">…</span>
+                  } @else {
+                    <button type="button" class="paginacion__boton" [class.paginacion__boton--actual]="p === store.paginaActual()"
+                      [attr.aria-current]="p === store.paginaActual() ? 'page' : null" (click)="store.irAPagina(p)">{{ p }}</button>
+                  }
+                }
+                <button type="button" class="paginacion__boton" aria-label="Página siguiente" [disabled]="store.paginaActual() === store.totalPaginas()"
+                  (click)="store.irAPagina(store.paginaActual() + 1)">›</button>
+              </nav>
+            }
+          </div>
+        }
+      }
+    }
+  }
+</section>

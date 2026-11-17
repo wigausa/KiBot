@@ -14,6 +14,9 @@ import {
   RobotOccupancy,
   RobotProgress,
   RobotSearch,
+  RobotSearchSummary,
+  RobotInventoryBoxes,
+  RobotInventoryZoneCount,
   RobotStatusView,
   RobotTrack,
   textoDeRechazo
@@ -196,6 +199,31 @@ export class RobotApiService {
   /** Cómo va una búsqueda: avance por tramos, lo encontrado (en vivo mientras corre) y lo que falta. */
   busqueda(searchId: string): Promise<RobotSearch> {
     return firstValueFrom(this.http.get<RobotSearch>(`${this.baseUrl}/robot/search/${searchId}`));
+  }
+
+  /** Lecturas del inventario: las cajas de esas zonas (`'none'` = las sin zona), con dónde quedaron. */
+  cajasDelInventario(idInventory: string, zonas: readonly (number | 'none')[]): Promise<RobotInventoryBoxes> {
+    return firstValueFrom(
+      this.http.get<RobotInventoryBoxes>(`${this.baseUrl}/inventory/${idInventory}/robot/boxes`, {
+        params: { zones: zonas.join(',') }
+      })
+    );
+  }
+
+  /** Cuántas cajas tiene cada zona del inventario (para elegir qué consultar). */
+  zonasConCajas(idInventory: string): Promise<RobotInventoryZoneCount[]> {
+    return firstValueFrom(
+      this.http.get<RobotInventoryZoneCount[]>(`${this.baseUrl}/inventory/${idInventory}/robot/boxes/zones`)
+    );
+  }
+
+  /** El historial de búsquedas de la compañía, la más reciente primero. */
+  historialDeBusquedas(companyId: number, take = 30): Promise<RobotSearchSummary[]> {
+    return firstValueFrom(
+      this.http.get<RobotSearchSummary[]>(`${this.baseUrl}/robot/searches`, {
+        params: { companyId: String(companyId), take: String(take) }
+      })
+    );
   }
 
   /** Por dónde va (o fue) el robot en una búsqueda, en el plano de la búsqueda. */

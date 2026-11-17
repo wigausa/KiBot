@@ -14,6 +14,9 @@
     <kibot-company-picker />
   </div>
 
+  <kibot-tabs label="Búsqueda o historial" [tabs]="pestanas" [activa]="tab()" (cambia)="irA($event)" />
+
+  @if (tab() === 'busqueda') {
   <form class="tarjeta" (submit)="alBuscar($event)">
     <div class="fila">
       <div class="campo">
@@ -104,8 +107,103 @@
     }
   </form>
 
+  @if (store.retomada(); as r) {
+    <p class="aviso" role="status">
+      Se retomó la búsqueda que seguía en curso con {{ nombreDelRobot(r.IdDevice) }} ({{ r.ZoneName }}).
+    </p>
+  }
+
+  @if (store.origen() !== 'historial') {
+    <ng-container [ngTemplateOutlet]="resultado" />
+  }
+
+  } @else {
+  <!-- El historial: las búsquedas de la compañía; abrir una enseña su resultado como al terminar. -->
+    <div class="tarjeta historial">
+      <div class="historial__cabecera">
+        <h2 class="historial__titulo">Historial de búsquedas</h2>
+        <kibot-button variant="outline" size="small" [busy]="store.historial().status === 'loading'" (pressed)="store.cargarHistorial()">
+          Actualizar
+        </kibot-button>
+      </div>
+      @switch (store.historial().status) {
+        @case ('loading') {
+          <kibot-loading-indicator [size]="32" label="Cargando el historial" />
+        }
+        @case ('error') {
+          @if (store.historial(); as e) {
+            @if (e.status === 'error') {
+              <kibot-error-state [message]="e.message" [details]="e.details" (retry)="store.cargarHistorial()" />
+            }
+          }
+        }
+        @case ('ready') {
+          @if (store.historial(); as h) {
+            @if (h.status === 'ready') {
+              @if (h.value.length === 0) {
+                <p class="dato">Todavía no hay búsquedas en esta compañía.</p>
+              } @else {
+                @if (store.enMarcha() && store.origen() !== 'historial') {
+                <p class="aviso">Hay una búsqueda en curso en la pestaña «Búsqueda». Las del historial se abren cuando termine.</p>
+              } @else {
+                <p class="dato">Toca una búsqueda para ver aquí su resultado en el plano y la tabla.</p>
+              }
+                <div class="tabla-envoltura">
+                  <table class="tabla">
+                    <thead>
+                      <tr>
+                        <th scope="col">Fecha</th>
+                        <th scope="col">Robot</th>
+                        <th scope="col">Plano</th>
+                        <th scope="col">Zona</th>
+                        <th scope="col" class="tabla__numero">Encontradas</th>
+                        <th scope="col">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (s of h.value; track s.SearchId) {
+                        <tr
+                          class="tabla__fila--pulsable"
+                          [class.tabla__fila--elegida]="store.busqueda()?.SearchId === s.SearchId"
+                          tabindex="0"
+                          (click)="abrirDelHistorial(s.SearchId)"
+                          (keydown.enter)="abrirDelHistorial(s.SearchId)"
+                        >
+                          <td>{{ s.StartedAt | date: 'd MMM y, HH:mm' }}</td>
+                          <td>{{ nombreDelRobot(s.IdDevice) }}</td>
+                          <td>{{ s.MapName ?? '—' }}@if (s.MapVersion) { <span class="dato">v{{ s.MapVersion }}</span> }</td>
+                          <td>{{ s.ZoneName ?? s.IdZone }}</td>
+                          <td class="tabla__numero">{{ s.FoundCount }} de {{ s.Total }}</td>
+                          <td>
+                            <span class="insignia" [class.insignia--ok]="s.Status === 'Done'"
+                              [class.insignia--info]="s.Status === 'Running'"
+                              [class.insignia--aviso]="s.Status === 'Stopped' || s.Status === 'Rejected'">{{ estadoDeBusqueda(s.Status) }}</span>
+                            @if (s.EndReason && s.EndReason !== 'COMPLETED') {
+                              <span class="dato historial__motivo">{{ fin(s.EndReason) }}</span>
+                            }
+                          </td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+              }
+            }
+          }
+        }
+      }
+    </div>
+    @if (store.origen() === 'historial' && store.busqueda()) {
+      <ng-container [ngTemplateOutlet]="resultado" />
+    }
+  }
+</section>
+
+<!-- El avance, el plano y la tabla de una búsqueda: en «Búsqueda» la que se lanzó (o se retomó);
+     en «Historial», la que se eligió de la lista. -->
+<ng-template #resultado>
   @if (store.busqueda(); as b) {
-    <div class="tarjeta avance" aria-live="polite">
+    <div class="tarjeta avance" id="busqueda-abierta" aria-live="polite">
       <div class="avance__cabecera">
         <p class="avance__estado" [class.avance__estado--vivo]="b.Status === 'Running'">
           {{ store.textoDeAvance() }}
@@ -113,7 +211,7 @@
             <span class="dato">· {{ fin(b.EndReason) }}</span>
           }
         </p>
-        <span class="dato">{{ b.ZoneName }} · empezó {{ b.StartedAt | date: 'HH:mm' }}</span>
+        <span class="dato">{{ b.ZoneName }} · {{ nombreDelRobot(b.IdDevice) }} · empezó {{ b.StartedAt | date: 'd MMM, HH:mm' }}</span>
       </div>
 
       <div class="medida">
@@ -264,4 +362,4 @@
       </div>
     }
   </div>
-</section>
+</ng-template>
