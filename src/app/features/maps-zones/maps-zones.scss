@@ -64,3 +64,142 @@
   border-radius: var(--kibot-radius-6);
   overflow: hidden;
 }
+
+.cabecera__acciones {
+  display: flex;
+  align-items: center;
+  gap: var(--kibot-spacing-4);
+}
+
+.interruptor,
+.casilla {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--kibot-spacing-2);
+  font-size: var(--kibot-font-size-subtitle);
+  color: var(--kibot-fg);
+  cursor: pointer;
+
+  input {
+    margin-top: var(--kibot-spacing-1);
+    accent-color: var(--kibot-accent);
+  }
+}
+
+.casilla span {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kibot-spacing-1);
+}
+
+.casilla--apagada {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.plano--archivado {
+  opacity: 0.65;
+}
+
+.plano__insignias {
+  display: flex;
+  gap: var(--kibot-spacing-1);
+}
+
+.plano__acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kibot-spacing-3);
+  margin-top: var(--kibot-spacing-2);
+}
+
+.resultado {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kibot-spacing-1);
+  padding: var(--kibot-spacing-3) var(--kibot-spacing-4);
+  border-left: var(--kibot-stroke-2) solid var(--kibot-success);
+  border-radius: var(--kibot-radius-3, var(--kibot-radius-6));
+  background: var(--kibot-surface-variant);
+
+  p {
+    margin: 0;
+  }
+}
+
+.resultado--error {
+  border-left-color: var(--kibot-error);
+}
+
+.formulario {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kibot-spacing-4);
+}
+
+.formulario__acciones {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--kibot-spacing-3);
+}
+
+.cambio {
+  display: block;
+}
+
+.tabla-envoltura {
+  overflow-x: auto;
+}
+
+.tabla {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--kibot-font-size-subtitle);
+
+  th,
+  td {
+    padding: var(--kibot-spacing-2) var(--kibot-spacing-3);
+    text-align: left;
+    vertical-align: top;
+    border-bottom: var(--kibot-stroke-0) solid var(--kibot-line);
+  }
+
+  th {
+    font-weight: var(--kibot-font-weight-bold);
+    color: var(--kibot-fg-muted);
+    background: var(--kibot-surface-variant);
+  }
+}
+
+.tabla__fila--pulsable {
+  cursor: pointer;
+
+  &:hover td {
+    background: var(--kibot-surface-variant);
+  }
+}
+
+.tabla__fila--elegida td {
+  background: var(--kibot-surface-variant);
+}
+
+// La ventana de un plano: el mapa de la versión elegida y el historial debajo.
+.visor__mapa {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kibot-spacing-2);
+  min-width: 0;
+}
+
+.historial {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kibot-spacing-2);
+  margin-top: var(--kibot-spacing-6);
+}
+
+.historial__titulo {
+  margin: 0;
+  font-size: var(--kibot-font-size-body);
+  font-weight: var(--kibot-font-weight-bold);
+}

@@ -20,6 +20,16 @@
     @if (companias.companiaId() === null) {
       <p class="aviso">Elige arriba la compañía para ver sus planos.</p>
     } @else {
+      @if (aviso(); as a) {
+        <div class="resultado" [class.resultado--error]="a.error" role="status">
+          <p>{{ a.texto }}</p>
+          @for (d of a.detalles; track $index) {
+            <p class="dato">{{ d }}</p>
+          }
+          <button type="button" class="enlace" (click)="aviso.set(null)">Cerrar</button>
+        </div>
+      }
+
       @switch (planos().status) {
         @case ('loading') {
           <kibot-loading-indicator label="Cargando los planos" />
@@ -37,32 +47,52 @@
               <div class="tarjeta">
                 <div class="tarjeta__cabecera">
                   <h2>Planos de la compañía</h2>
-                  @if (!dibujando()) {
-                    <kibot-button size="small" (pressed)="dibujando.set(true)">Nuevo plano</kibot-button>
-                  }
+                  <div class="cabecera__acciones">
+                    <label class="interruptor">
+                      <input type="checkbox" [checked]="verArchivados()" (change)="verArchivados.set($any($event.target).checked)" />
+                      Ver archivados
+                    </label>
+                    @if (!dibujando()) {
+                      <kibot-button size="small" (pressed)="dibujando.set(true)">Nuevo plano</kibot-button>
+                    }
+                  </div>
                 </div>
                 @if (lista.value.length === 0) {
-                  <p class="aviso">Esta compañía todavía no tiene planos. Dibuja el primero abajo.</p>
+                  <p class="aviso">Esta compañía todavía no tiene planos. Crea el primero con «Nuevo plano».</p>
                 } @else {
                   <ul class="planos">
                     @for (p of lista.value; track p.MapId) {
-                      <li class="plano" role="button" tabindex="0" [attr.aria-label]="'Ver el plano ' + p.Name"
-                          (click)="abrirPlano(p)" (keydown.enter)="abrirPlano(p)" (keydown.space)="$event.preventDefault(); abrirPlano(p)">
+                      <li class="plano" [class.plano--archivado]="p.Archived">
                         <div class="plano__nombre">
                           <strong>{{ p.Name }}</strong>
-                          <span class="insignia insignia--info">v{{ p.Version }}</span>
+                          <span class="plano__insignias">
+                            @if (p.Archived) {
+                              <span class="insignia insignia--aviso">Archivado</span>
+                            }
+                            <span class="insignia insignia--info">v{{ p.Version }}</span>
+                          </span>
                         </div>
                         <span class="dato">
                           {{ p.Aisles }} pasillos · {{ p.Racks }} estanterías · {{ p.Zones.length }}
-                          {{ p.Zones.length === 1 ? 'zona con geocerca' : 'zonas con geocerca' }}
+                          {{ p.Zones.length === 1 ? 'zona' : 'zonas' }}
                         </span>
-                        <span class="dato">Versión del {{ p.CreatedAt | date: 'mediumDate' }}</span>
-                        <span class="plano__ver">Ver plano →</span>
+                        <span class="dato">
+                          Versión del {{ p.CreatedAt | date: 'mediumDate' }}@if (p.CreatedBy) { · {{ p.CreatedBy }} }
+                        </span>
+                        @if (p.DerivedFrom) {
+                          <span class="dato">Copia de «{{ p.DerivedFrom.Name ?? p.DerivedFrom.MapId }}» v{{ p.DerivedFrom.Version }}</span>
+                        }
+                        <div class="plano__acciones">
+                          <kibot-button size="small" (pressed)="abrirPlano(p)">Ver</kibot-button>
+                          <kibot-button size="small" variant="outline" (pressed)="abrirDuplicar(p)">Duplicar</kibot-button>
+                          <kibot-button size="small" variant="outline" (pressed)="archivar(p)">{{ p.Archived ? 'Desarchivar' : 'Archivar' }}</kibot-button>
+                        </div>
                       </li>
                     }
                   </ul>
                   <p class="campo__ayuda">
-                    Cada vez que se guarda una geocerca nace una versión nueva del plano. Un inventario se queda con la
+                    El dibujo de un plano no se edita: para cambiarlo, duplícalo y edita el dibujo de la copia. Las geocercas
+                    sí se editan en cualquier plano; cada cambio es una versión nueva, y un inventario se queda con la
                     versión con la que se creó.
                   </p>
                 }
@@ -74,7 +104,20 @@
 
       @if (dibujando()) {
         <div class="tarjeta">
-          <app-warehouse-map [embebido]="true" />
+          @if (recetaDeCopia(); as receta) {
+            <app-warehouse-map
+              [embebido]="true"
+              [planInicial]="receta"
+              [guardarComo]="guardarCopia"
+              [titulo]="'Copia: ' + receta.nombre"
+              textoGuardar="Crear copia"
+              [cancelable]="true"
+              (cancelar)="cancelarCopia()"
+              (guardado)="alGuardarCopia($event)"
+            />
+          } @else {
+            <app-warehouse-map [embebido]="true" [cancelable]="true" (cancelar)="dibujando.set(false)" (guardado)="cargarPlanos()" />
+          }
         </div>
       }
     }
@@ -83,50 +126,166 @@
   }
 </section>
 
-<!-- La ventana con el plano elegido -->
+<!-- La ventana con el plano elegido: sus versiones, el mapa de la elegida y el historial -->
 <kibot-modal
   [abierto]="planoAbierto() !== null"
   [titulo]="planoAbierto()?.Name ?? 'Plano'"
-  [subtitulo]="planoAbierto() ? 'Versión ' + planoAbierto()!.Version + ' · ' + planoAbierto()!.Aisles + ' pasillos · ' + planoAbierto()!.Racks + ' estanterías' : null"
+  [subtitulo]="planoAbierto() ? 'Versión vigente ' + planoAbierto()!.Version + ' · ' + planoAbierto()!.Aisles + ' pasillos · ' + planoAbierto()!.Racks + ' estanterías' : null"
   (cerrar)="cerrarPlano()"
 >
-  @switch (planoCargado().status) {
-    @case ('loading') {
-      <kibot-loading-indicator label="Cargando el plano" />
+  <div class="visor">
+    <div class="visor__mapa">
+      @switch (planoCargado().status) {
+        @case ('loading') {
+          <kibot-loading-indicator label="Cargando el plano" />
+        }
+        @case ('error') {
+          @if (planoCargado(); as e) {
+            @if (e.status === 'error') {
+              <kibot-error-state [message]="e.message" [details]="e.details" [showRetry]="false" />
+            }
+          }
+        }
+        @case ('ready') {
+          @if (planoCargado(); as p) {
+            @if (p.status === 'ready') {
+              @if (versionVista() !== null && versionVista() !== planoAbierto()?.Version) {
+                <p class="aviso">Estás viendo la v{{ versionVista() }}, no la vigente.</p>
+              }
+              @if (zonasPintadas().length > 0) {
+                <div class="leyenda">
+                  <span class="campo__etiqueta">Zonas con geocerca (toca una para verla en el plano)</span>
+                  <div class="chips">
+                    @for (z of zonasPintadas(); track z.idZone) {
+                      <button type="button" class="chip" [class.chip--activo]="zonaResaltada() === z.idZone"
+                              [attr.aria-pressed]="zonaResaltada() === z.idZone" (click)="alternarZona(z.idZone)">
+                        <span [class]="'muestra muestra--c' + z.color" aria-hidden="true"></span>
+                        {{ z.nombre }}
+                      </button>
+                    }
+                  </div>
+                </div>
+              } @else {
+                <p class="aviso">Esta versión no tiene zonas con geocerca.</p>
+              }
+              @if (rejilla(); as r) {
+                <div class="lienzo">
+                  <plan-canvas [map]="p.value" [rejilla]="r" [editable]="false" [resaltadas]="caras()" [zonas]="zonasPintadas()" />
+                </div>
+              }
+            }
+          }
+        }
+      }
+    </div>
+  </div>
+
+  @if (versiones().status === 'loading') {
+    <kibot-loading-indicator [size]="32" label="Cargando el historial" />
+  }
+  @if (versiones(); as l) {
+    @if (l.status === 'error') {
+      <kibot-error-state [message]="l.message" [details]="l.details" [showRetry]="false" />
     }
-    @case ('error') {
-      @if (planoCargado(); as e) {
+    @if (l.status === 'ready') {
+      <section class="historial">
+        <h3 class="historial__titulo">Historial de cambios</h3>
+        <p class="campo__ayuda">Toca una versión para verla en el plano. Restaurar devuelve sus geocercas como una versión nueva; el dibujo no cambia.</p>
+        <div class="tabla-envoltura">
+          <table class="tabla">
+            <thead>
+              <tr>
+                <th scope="col">Versión</th>
+                <th scope="col">Cuándo · quién</th>
+                <th scope="col">Qué cambió</th>
+                <th scope="col">Inventarios</th>
+                <th scope="col"></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (v of l.value; track v.Version) {
+                <tr class="tabla__fila--pulsable" [class.tabla__fila--elegida]="versionVista() === v.Version" (click)="verVersion(v.Version)">
+                  <td>
+                    <strong>v{{ v.Version }}</strong>
+                    @if (v.Current) {
+                      <span class="insignia insignia--ok">Vigente</span>
+                    }
+                  </td>
+                  <td>
+                    {{ v.CreatedAt | date: 'short' }}
+                    <span class="dato">{{ v.CreatedBy ?? '—' }}</span>
+                  </td>
+                  <td>
+                    @for (c of v.Changes; track $index) {
+                      <span class="cambio">{{ c }}</span>
+                    }
+                  </td>
+                  <td>
+                    @for (i of v.Inventories; track i.IdInventory) {
+                      <span class="cambio">{{ i.Name }}{{ i.Open ? ' (abierto)' : '' }}</span>
+                    } @empty {
+                      <span class="dato">—</span>
+                    }
+                  </td>
+                  <td (click)="$event.stopPropagation()">
+                    @if (!v.Current) {
+                      <kibot-button variant="outline" size="small" [busy]="restaurando()" (pressed)="restaurar(v)">
+                        Restaurar geocercas
+                      </kibot-button>
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+  }
+</kibot-modal>
+
+<!-- Duplicar -->
+<kibot-modal
+  [abierto]="duplicado() !== null"
+  [compacta]="true"
+  [titulo]="'Duplicar «' + (duplicado()?.origen?.Name ?? '') + '»'"
+  subtitulo="La copia es un plano nuevo, sin inventarios. Es la forma de cambiar el dibujo."
+  (cerrar)="duplicado.set(null)"
+>
+  @if (duplicado(); as d) {
+    <form class="formulario" (submit)="$event.preventDefault(); confirmarDuplicado()">
+      <label class="campo">
+        <span class="campo__etiqueta">Nombre de la copia</span>
+        <input class="campo__control" [value]="d.nombre" (input)="cambiarDuplicado({ nombre: $any($event.target).value })" />
+      </label>
+      <label class="casilla">
+        <input type="checkbox" [checked]="d.copiarGeocercas" (change)="cambiarDuplicado({ copiarGeocercas: $any($event.target).checked })" />
+        <span>
+          Copiar las geocercas
+          <span class="dato">Si se edita el dibujo, cada geocerca se recoloca por sus anclas; la que pierda un ancla queda sin geocerca.</span>
+        </span>
+      </label>
+      <label class="casilla" [class.casilla--apagada]="!d.origen.HasPlan">
+        <input type="checkbox" [checked]="d.editarDibujo" [disabled]="!d.origen.HasPlan"
+               (change)="cambiarDuplicado({ editarDibujo: $any($event.target).checked })" />
+        <span>
+          Editar el dibujo antes de crear la copia
+          <span class="dato">
+            {{ d.origen.HasPlan ? 'Se abre el editor con el dibujo del original.' : 'Este plano no guarda su receta: se puede duplicar, pero no editar su dibujo.' }}
+          </span>
+        </span>
+      </label>
+      @if (duplicando(); as e) {
         @if (e.status === 'error') {
           <kibot-error-state [message]="e.message" [details]="e.details" [showRetry]="false" />
         }
       }
-    }
-    @case ('ready') {
-      @if (planoCargado(); as p) {
-        @if (p.status === 'ready') {
-          @if (zonasPintadas().length > 0) {
-            <div class="leyenda">
-              <span class="campo__etiqueta">Zonas con geocerca (toca una para verla en el plano)</span>
-              <div class="chips">
-                @for (z of zonasPintadas(); track z.idZone) {
-                  <button type="button" class="chip" [class.chip--activo]="zonaResaltada() === z.idZone"
-                          [attr.aria-pressed]="zonaResaltada() === z.idZone" (click)="alternarZona(z.idZone)">
-                    <span [class]="'muestra muestra--c' + z.color" aria-hidden="true"></span>
-                    {{ z.nombre }}
-                  </button>
-                }
-              </div>
-            </div>
-          } @else {
-            <p class="aviso">Este plano todavía no tiene zonas con geocerca.</p>
-          }
-          @if (rejilla(); as r) {
-            <div class="lienzo">
-              <plan-canvas [map]="p.value" [rejilla]="r" [editable]="false" [resaltadas]="caras()" [zonas]="zonasPintadas()" />
-            </div>
-          }
-        }
-      }
-    }
+      <div class="formulario__acciones">
+        <kibot-button variant="outline" (pressed)="duplicado.set(null)">Cancelar</kibot-button>
+        <kibot-button type="submit" [disabled]="d.nombre.trim() === ''" [busy]="duplicando().status === 'loading'">
+          {{ d.editarDibujo ? 'Abrir el editor' : 'Duplicar' }}
+        </kibot-button>
+      </div>
+    </form>
   }
 </kibot-modal>

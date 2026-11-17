@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 
 import { KiBotButton } from '../../shared/ui/kibot-button/kibot-button';
 import { KiBotErrorState } from '../../shared/ui/kibot-error-state/kibot-error-state';
@@ -15,13 +15,13 @@ import {
   PlanMedidas,
   PlanMuro,
   PlanRangoDePasillos,
+  PlanSaveResult,
   WarehouseMap as MapaDeBodega,
   WarehousePlan
 } from './warehouse-map.models';
 import { CompanyStore } from '../../core/company/company.store';
 import { WarehouseMapStore } from './warehouse-map.store';
 
-type Modo = 'lienzo' | 'texto';
 
 /** Si un rango de pasillos corre por los mismos tramos que el que se quiere añadir. */
 function mismoTramo(rango: PlanRangoDePasillos, tramos: string | undefined): boolean {
@@ -73,7 +73,7 @@ export function murosCorridos(
  * Las medidas con las que arranca un plano nuevo: las del 7000.
  *
  * <p>Son un punto de partida, no una ley. Están aquí para que nadie tenga que escribir seis números
- * antes de poder colocar la primera pieza; se cambian en el modo texto cuando la bodega sea otra.</p>
+ * antes de poder colocar la primera pieza.</p>
  */
 const MEDIDAS_POR_DEFECTO: PlanMedidas = {
   anchoPasillo: 1.6,
@@ -89,44 +89,10 @@ const MEDIDAS_POR_DEFECTO: PlanMedidas = {
 type DatoDelPlano = 'nombre' | 'companyId' | 'numeracionHacia';
 
 /**
- * Un plano de ejemplo para el modo texto, con todos los campos que existen. Es válido tal cual: se
- * puede previsualizar y luego cambiar, en vez de escribir el esquema de memoria.
- */
-const EJEMPLO_DE_PLANO = JSON.stringify(
-  {
-    nombre: 'Cooler 1',
-    companyId: 1,
-    notas: ['Texto libre: lo que falte por confirmar en sitio'],
-    origen: { descripcion: 'Esquina del muelle 1, junto a la puerta', x: 0, y: 0 },
-    medidas: {
-      anchoPasillo: 1.6,
-      anchoBloque: 1.96,
-      largoSegmento: 1.27,
-      separacionTramos: 1.96,
-      niveles: 4,
-      huecosPorSegmento: 1,
-      grosorMuro: 0.2
-    },
-    numeracionHacia: 'derecha',
-    pasillos: [{ desde: 1, hasta: 4 }],
-    bloques: { inferior: 13, superior: 13 },
-    excepciones: [{ entre: [3, 4], superior: 9 }],
-    bloqueInicial: { inferior: 13, superior: 13 },
-    muroFinal: { tramos: 'completo' },
-    murosEntre: [{ entre: [1, 2], tramos: 'inferior' }],
-    muroNorte: true,
-    muroSur: true
-  },
-  null,
-  2
-);
-
-/**
  * Un plano recién empezado: sin pasillos todavía, pero ya expandible en cuanto caiga el primero.
  *
  * <p><b>Sin nombre</b>: el campo enseña un ejemplo y se rellena antes de guardar. El origen va con
- * su texto de pendiente; ya no se pide en pantalla y se ajusta en el modo texto cuando se confirme
- * en sitio.</p>
+ * su texto de pendiente; ya no se pide en pantalla.</p>
  */
 function planoEnBlanco(companyId: number | null = null): WarehousePlan {
   return {
@@ -140,16 +106,16 @@ function planoEnBlanco(companyId: number | null = null): WarehousePlan {
 }
 
 /**
- * El plano de bodega: dibujándolo con piezas o pegándolo como texto.
+ * El plano de bodega: se dibuja con piezas en el lienzo (el modo texto/JSON se quitó el 2026-11-13).
  *
- * <p><b>Los dos modos editan el mismo documento.</b> Y pueden hacerlo porque el lienzo no dibuja
+ * <p>El lienzo no dibuja
  * geometría libre: coloca <b>piezas enteras de medida conocida</b> —pasillo, bloque, muro—, y cada
  * gesto se traduce a una línea del plano. Un bloque más al final es `hasta: 34`; ocho segmentos en
  * uno concreto es una excepción.</p>
  *
  * <p><b>Una desviación consciente del esqueleto estándar de pantalla:</b> la skill del repo propone
  * tapar el contenido con un indicador de carga mientras se espera. Aquí no se puede, porque lo que
- * se taparía es el texto que la persona acaba de escribir. Así que el formulario y el lienzo
+ * se taparía es el dibujo en curso. Así que el formulario y el lienzo
  * <b>siempre están montados</b>, y los estados de carga y error viven dentro del panel de
  * resultado.</p>
  */
@@ -165,15 +131,38 @@ export class WarehouseMap {
   /** Dentro de «Planos y zonas»: sin el título de página propio. */
   readonly embebido = input(false);
 
+  /** La receta con la que empieza (duplicar editando el dibujo). Sin ella, un plano en blanco. */
+  readonly planInicial = input<WarehousePlan | null>(null);
+
+  /** Quién guarda, si no es «crear un plano nuevo» (duplicar): recibe la receta editada. */
+  readonly guardarComo = input<((plan: WarehousePlan) => Promise<PlanSaveResult>) | null>(null);
+
+  /** El título embebido («Nuevo plano», «Copia de …») y el texto del botón de guardar. */
+  readonly titulo = input('Nuevo plano');
+  readonly textoGuardar = input('Guardar');
+
+  /** Si se muestra «Cancelar» (dentro de Planos y zonas: cerrar el editor sin crear nada). */
+  readonly cancelable = input(false);
+  readonly cancelar = output<void>();
+
+  /** Se guardó: con el resultado del backend. */
+  readonly guardado = output<PlanSaveResult>();
+
   protected readonly store = inject(WarehouseMapStore);
   protected readonly companias = inject(CompanyStore);
-  protected readonly modo = signal<Modo>('lienzo');
-
-  /** El ejemplo que guía el modo texto: un plano completo y válido, con cada campo que existe. */
-  protected readonly ejemplo = EJEMPLO_DE_PLANO;
 
   constructor() {
     void this.companias.cargar();
+    effect(() => {
+      const plan = this.planInicial();
+      if (plan) untracked(() => void this.store.aplicar(plan));
+    });
+  }
+
+  protected async guardar(): Promise<void> {
+    await this.store.guardar(this.guardarComo() ?? undefined);
+    const r = this.store.guardado();
+    if (r.status === 'ready') this.guardado.emit(r.value);
   }
 
   /**
@@ -190,11 +179,6 @@ export class WarehouseMap {
   /** Un plano en blanco de la compañía con la que se está trabajando. */
   private planoNuevo(): WarehousePlan {
     return planoEnBlanco(this.companias.companiaId());
-  }
-
-  /** Empieza el modo texto con el ejemplo, para cambiarlo en vez de escribirlo desde cero. */
-  protected usarEjemplo(): void {
-    this.store.escribir(this.ejemplo);
   }
 
   /**
@@ -219,12 +203,6 @@ export class WarehouseMap {
       largoSegmento: plan.medidas?.largoSegmento ?? MEDIDAS_POR_DEFECTO.largoSegmento,
       hueco: plan.medidas?.separacionTramos ?? MEDIDAS_POR_DEFECTO.separacionTramos
     };
-  });
-
-  /** Si el plano todavía no tiene nada: ni un pasillo ni una estantería. */
-  protected readonly enBlanco = computed(() => {
-    const mapa = this.lienzo();
-    return mapa.Aisles.length === 0 && mapa.ShelvingUnits.length === 0;
   });
 
   private solarVacio(): MapaDeBodega {
@@ -276,14 +254,6 @@ export class WarehouseMap {
     if (campo === 'nombre') return plan.nombre;
     if (campo === 'companyId') return String(plan.companyId);
     return plan.numeracionHacia ?? 'derecha';
-  }
-
-  protected cambiarModo(modo: Modo): void {
-    this.modo.set(modo);
-  }
-
-  protected alEscribir(evento: Event): void {
-    this.store.escribir((evento.target as HTMLTextAreaElement).value);
   }
 
   /**

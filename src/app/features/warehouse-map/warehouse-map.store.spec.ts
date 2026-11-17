@@ -150,6 +150,22 @@ describe('WarehouseMapStore', () => {
     expect(servicio.llamadasAGuardar).toBe(1);
   });
 
+  it('con «guardar como» (duplicar editando el dibujo) no se crea un plano suelto: lo guarda quien duplica', async () => {
+    store.escribir(PLANO);
+    await store.previsualizar();
+    const recibidas: unknown[] = [];
+
+    await store.guardar(async (plan) => {
+      recibidas.push(plan);
+      return { MapId: 'copia', Version: 1, Warnings: ['«Z»: el plano nuevo no tiene el ancla P33.3; queda sin geocerca.'] } as never;
+    });
+
+    expect(servicio.llamadasAGuardar).toBe(0);
+    expect(recibidas.length).toBe(1);
+    const g = store.guardado();
+    expect(g.status === 'ready' && g.value.MapId).toBe('copia');
+  });
+
   it('una respuesta que llega tarde no pisa a la última', async () => {
     store.escribir(PLANO);
 

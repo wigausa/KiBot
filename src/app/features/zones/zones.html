@@ -278,34 +278,50 @@
                   <h2 class="tarjeta__titulo">Geocercas de este plano</h2>
                   <p class="dato">
                     Cada zona se ve en el plano con su color. Lo pintado ya está ocupado: una geocerca nueva no puede
-                    pisarlo. Las <strong>fijas</strong> ya se usaron en un inventario y no se mueven.
+                    pisarlo. Las que están <strong>en uso</strong> ya las usó un inventario: se pueden mover, pero ese
+                    inventario sigue con la geocerca que tenía.
                   </p>
                   <ul class="lista">
                     @for (g of store.geocercasDelPlano(); track g.idZone) {
-                      <li class="lista__fila">
+                      <li class="lista__fila" [class.lista__fila--elegida]="store.zonaId() === g.idZone">
                         <span class="muestra" [class]="'muestra muestra--c' + (g.color ?? 0)" aria-hidden="true"></span>
                         <span class="lista__nombre">{{ g.nombre }}</span>
                         <span class="dato">{{ g.anclas }} · {{ g.racks }} estanterías</span>
                         @if (g.fija) {
-                          <span class="insignia" title="Ya la usó un inventario: su geocerca no se mueve">Fija</span>
+                          <span class="insignia insignia--info" title="Ya la usó un inventario">En uso</span>
                         }
+                        <span class="lista__acciones">
+                          <button type="button" class="lapiz" [class.lapiz--activo]="store.zonaId() === g.idZone"
+                                  [attr.aria-label]="'Editar la geocerca de ' + g.nombre" title="Editar la geocerca"
+                                  [attr.aria-pressed]="store.zonaId() === g.idZone" (click)="store.elegirZona(g.idZone)">
+                            <kibot-icon name="pencil" />
+                          </button>
+                        </span>
                       </li>
                     }
                   </ul>
                 }
 
-                <h2 class="tarjeta__titulo">Situar una zona</h2>
-                <div class="campo">
-                  <span class="campo__etiqueta">Zona</span>
-                  <kibot-select
-                    etiqueta="Zona"
-                    placeholder="Elige una zona"
-                    vacio="La compañía no tiene zonas."
-                    [opciones]="opcionesDeZona()"
-                    [seleccionada]="store.zonaId()"
-                    (cambia)="store.elegirZona($any($event))"
-                  />
-                </div>
+                @if (editando(); as e) {
+                  <div class="edicion">
+                    <h2 class="tarjeta__titulo">Editar la geocerca de «{{ e.nombre }}»</h2>
+                    <button type="button" class="enlace" (click)="store.limpiarGeocerca()">Cancelar</button>
+                  </div>
+                  <p class="dato">Elige en el plano las dos anclas nuevas y guarda. Hasta entonces sigue la que tiene.</p>
+                } @else {
+                  <h2 class="tarjeta__titulo">Situar una zona</h2>
+                  <div class="campo">
+                    <span class="campo__etiqueta">Zona</span>
+                    <kibot-select
+                      etiqueta="Zona"
+                      placeholder="Elige una zona"
+                      vacio="Todas las zonas ya están en el plano: edítalas con su lápiz."
+                      [opciones]="opcionesDeZona()"
+                      [seleccionada]="store.zonaId()"
+                      (cambia)="store.elegirZona($any($event))"
+                    />
+                  </div>
+                }
                 @if (store.zonas(); as z) {
                   @if (z.status === 'ready' && z.value.length === 0) {
                     <p class="aviso">La compañía no tiene zonas: créalas antes en «Zonas manuales» o configura su API.</p>
@@ -315,15 +331,16 @@
                   }
                 }
 
-                @if (store.zonaFija(); as inventarios) {
+                @if (store.zonaEnUso(); as inventarios) {
                   <p class="aviso aviso--alerta">
                     Esta zona ya se usó en {{ inventarios.length === 1 ? 'el inventario' : 'los inventarios' }}
                     @for (n of inventarios; track $index; let ultimo = $last) {
-                      <strong>«{{ n }}»</strong>{{ ultimo ? ':' : ', ' }}
-                    } su geocerca queda fija para que esos inventarios y los siguientes cuenten la misma superficie.
-                    Para cubrir otra, crea una zona nueva en «Zonas» y sitúala aquí.
+                      <strong>«{{ n }}»</strong>{{ ultimo ? '.' : ', ' }}
+                    } Si mueves su geocerca, {{ inventarios.length === 1 ? 'ese inventario sigue' : 'esos inventarios siguen' }}
+                    con la que tenían; los inventarios nuevos usarán la nueva.
                   </p>
-                } @else if (store.zonaId() !== null) {
+                }
+                @if (store.zonaId() !== null) {
                   @if (store.anclas().length === 0) {
                     <p class="aviso">Este plano no tiene pasillos numerados: no hay anclas que elegir.</p>
                   } @else {
@@ -400,7 +417,7 @@
                     [editable]="false"
                     [resaltadas]="store.resaltadas()"
                     [zonas]="store.zonasPintadas()"
-                    [geocerca]="store.zonaId() !== null && !store.zonaFija() ? { desde: store.desde(), hasta: store.hasta() } : null"
+                    [geocerca]="store.zonaId() !== null ? { desde: store.desde(), hasta: store.hasta() } : null"
                     (geocercaCambia)="alCambiarGeocerca($event)"
                   />
                 </div>
