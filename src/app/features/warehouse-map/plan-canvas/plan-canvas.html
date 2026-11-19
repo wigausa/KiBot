@@ -181,6 +181,8 @@
     @for (celda of celdas(); track celda.id) {
       <rect
         class="celda"
+        [class]="celda.zona !== null ? 'celda celda--zona-c' + celda.zona : 'celda'"
+        [class.celda--fuera]="celda.fuera"
         [class.celda--huerfana]="celda.huerfana"
         [class.celda--resaltada]="celda.resaltada"
         [class.celda--apagada]="hayResaltado() && !celda.resaltada"
@@ -222,6 +224,7 @@
     <!-- Las zonas que ya tienen geocerca, cada una con su color: lo ocupado no se puede volver a usar. -->
     @for (z of rectangulosDeZona(); track z.id) {
       <g [attr.class]="z.clase">
+        @if (z.area) {
         <rect
           class="zona-pintada__area"
           [attr.x]="z.x"
@@ -232,6 +235,7 @@
         >
           <title>{{ z.nombre }}{{ z.clase.includes('--fija') ? ' · fija (ya se usó en un inventario)' : '' }}</title>
         </rect>
+        }
         <text
           class="zona-pintada__nombre"
           [attr.x]="z.nombreX"
@@ -247,56 +251,33 @@
       </g>
     }
 
-    <!-- La geocerca que se está eligiendo: de un ancla a la otra, en vivo mientras se arrastra. -->
-    @if (rectanguloDeGeocerca(); as g) {
+    <!-- Modo geocerca: cada pasillo se pulsa entero. Los de otra zona en ese tramo, bloqueados. -->
+    @for (p of pasillosElegibles(); track p.id) {
       <rect
-        class="geocerca"
-        [class.geocerca--invalida]="!g.valida"
-        [attr.x]="g.x"
-        [attr.y]="yDe(g.y, g.fondo)"
-        [attr.width]="g.ancho"
-        [attr.height]="g.fondo"
-        [attr.stroke-width]="trazo() * 5"
-      />
+        class="pasillo-elegible"
+        [class.pasillo-elegible--elegido]="p.elegido"
+        [class.pasillo-elegible--bloqueado]="p.bloqueado"
+        [attr.x]="p.x"
+        [attr.y]="yDe(p.y, p.fondo)"
+        [attr.width]="p.ancho"
+        [attr.height]="p.fondo"
+        [attr.stroke-width]="trazo() * 4"
+        (click)="pulsarPasillo(p.numero, p.bloqueado, $event)"
+        (pointerenter)="sobrePasillo(p.numero)"
+        (pointerleave)="sobrePasillo(null)"
+      >
+        <title>Pasillo {{ p.numero }}{{ p.bloqueado ? ' · ya es de otra zona en este tramo' : '' }}</title>
+      </rect>
     }
 
     @for (ancla of anclas(); track ancla.id) {
-      @if (eligiendoGeocerca()) {
-        <!-- En modo geocerca el ancla se pulsa: el círculo grande e invisible es la zona de toque. -->
-        <g
-          class="ancla-elegible"
-          [class.ancla-elegible--elegida]="esElegida(ancla.id)"
-          [class.ancla-elegible--valida]="eligiendoDestino() && esDestinoValido(ancla.codigo)"
-          [class.ancla-elegible--invalida]="eligiendoDestino() && !esElegida(ancla.id) && !esDestinoValido(ancla.codigo)"
-          (pointerdown)="empezarGeocerca(ancla.id, $event)"
-        >
-          <circle class="ancla-elegible__toque" [attr.cx]="ancla.x" [attr.cy]="yDe(ancla.y)" [attr.r]="trazo() * 30" />
-          <circle class="ancla-elegible__punto" [attr.cx]="ancla.x" [attr.cy]="yDe(ancla.y)" [attr.r]="trazo() * (esElegida(ancla.id) ? 14 : 9)" [attr.stroke-width]="trazo() * 4" />
-          <title>{{ ancla.id }}</title>
-        </g>
-        @if (esElegida(ancla.id)) {
-          <text
-            class="ancla-elegible__etiqueta"
-            [attr.x]="ancla.x"
-            [attr.y]="yDe(ancla.y) - trazo() * 22"
-            [attr.transform]="derecho(ancla.x)"
-            [attr.font-size]="tamanoDeNumero()"
-            text-anchor="middle"
-            paint-order="stroke fill"
-            [attr.stroke-width]="trazo() * 6"
-          >
-            {{ ancla.id }}
-          </text>
-        }
-      } @else {
-        <circle
-          class="ancla"
-          [class.ancla--transversal]="ancla.juntoATransversal"
-          [attr.cx]="ancla.x"
-          [attr.cy]="yDe(ancla.y)"
-          [attr.r]="trazo() * 4"
-        />
-      }
+      <circle
+        class="ancla"
+        [class.ancla--transversal]="ancla.juntoATransversal"
+        [attr.cx]="ancla.x"
+        [attr.cy]="yDe(ancla.y)"
+        [attr.r]="trazo() * 4"
+      />
     }
 
     @for (etiqueta of numeros(); track etiqueta.id) {

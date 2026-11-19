@@ -426,6 +426,19 @@ describe('PlanCanvas', () => {
     expect(acciones.at(-1)).toEqual({ tipo: 'poner-bloque', donde: [1, 2], inferior: 2, superior: 7 });
   });
 
+  it('ofrece tramos de 8 segmentos, los del mapa del robot del 18 de noviembre', async () => {
+    svg.querySelector<SVGRectElement>('rect.bloque-zona')!.dispatchEvent(
+      new MouseEvent('click', { bubbles: true })
+    );
+    await fixture.whenStable();
+
+    const arriba = fixture.nativeElement.querySelectorAll('.edicion__fila')[0] as HTMLElement;
+    [...arriba.querySelectorAll('button')].find((b) => b.textContent?.trim() === '8')!.click();
+    await fixture.whenStable();
+
+    expect(acciones.at(-1)).toEqual({ tipo: 'poner-bloque', donde: [1, 2], inferior: 2, superior: 8 });
+  });
+
   // --- quitar -------------------------------------------------------------------------------
 
   it('quitar pasillo se refiere siempre al de numeración mayor', async () => {
@@ -476,87 +489,85 @@ describe('PlanCanvas', () => {
   // --- elegir una geocerca ------------------------------------------------------------------
 
   describe('modo geocerca', () => {
-    let elegidas: GeocercaElegida[];
+    let pulsados: number[];
+    let sobre: (number | null)[];
 
     beforeEach(async () => {
-      elegidas = [];
-      // Como la pantalla de Zonas: lo que el lienzo elige le vuelve como entrada.
-      fixture.componentInstance.geocercaCambia.subscribe((g) => {
-        elegidas.push(g);
-        fixture.componentRef.setInput('geocerca', g);
-      });
+      pulsados = [];
+      sobre = [];
+      fixture.componentInstance.pasilloPulsado.subscribe((n) => pulsados.push(n));
+      fixture.componentInstance.pasilloSobre.subscribe((n) => sobre.push(n));
       fixture.componentRef.setInput('editable', false);
-      fixture.componentRef.setInput('geocerca', { desde: null, hasta: null });
+      fixture.componentRef.setInput('geocerca', { desde: null, hasta: null } satisfies GeocercaElegida);
       await fixture.whenStable();
     });
 
-    const ancla = (id: string) =>
-      [...fixture.nativeElement.querySelectorAll('g.ancla-elegible')].find(
-        (g) => (g as Element).querySelector('title')?.textContent?.trim() === id
-      ) as SVGGElement;
+    const pasillo = (n: number) =>
+      [...fixture.nativeElement.querySelectorAll('rect.pasillo-elegible')].find((r) =>
+        (r as Element).querySelector('title')?.textContent?.trim().startsWith(`Pasillo ${n}`)
+      ) as SVGRectElement;
 
-    it('sin geocerca las anclas son solo dibujo; con ella, se pueden pulsar', async () => {
-      expect(ancla('P1.1')).toBeTruthy();
+    it('sin geocerca los pasillos son solo dibujo; con ella, cada uno se puede pulsar', async () => {
+      expect(pasillo(1)).toBeTruthy();
+      expect(pasillo(2)).toBeTruthy();
 
       fixture.componentRef.setInput('geocerca', null);
       await fixture.whenStable();
-      expect(fixture.nativeElement.querySelectorAll('g.ancla-elegible').length).toBe(0);
+      expect(fixture.nativeElement.querySelectorAll('rect.pasillo-elegible').length).toBe(0);
     });
 
-    it('pulsar un ancla la pone como primera, y pulsar otra completa la geocerca', async () => {
-      ancla('P1.1').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-      // Soltar sin estar sobre otra ancla deja la primera esperando a la segunda.
-      fixture.nativeElement.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 0, clientY: 0 }));
-      ancla('P2.3').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    it('pulsar un pasillo lo dice por su número', () => {
+      pasillo(2).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      pasillo(1).dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
-      expect(elegidas[0]).toEqual({ desde: 'P1.1', hasta: null });
-      expect(elegidas.at(-1)).toEqual({ desde: 'P1.1', hasta: 'P2.3' });
+      expect(pulsados).toEqual([2, 1]);
     });
 
-    it('dibuja el rectángulo de la geocerca, y lo marca si el robot no la aceptaría', async () => {
-      fixture.componentRef.setInput('geocerca', { desde: 'P1.1', hasta: 'P2.3' });
-      await fixture.whenStable();
-      expect(svg.querySelector('rect.geocerca')).toBeTruthy();
-      expect(svg.querySelector('rect.geocerca--invalida')).toBeNull();
-
-      // .1 con .2 no es ninguno de los pares que recorre el robot.
-      fixture.componentRef.setInput('geocerca', { desde: 'P1.1', hasta: 'P2.2' });
-      await fixture.whenStable();
-      expect(svg.querySelector('rect.geocerca--invalida')).toBeTruthy();
-    });
-
-    it('si la pantalla borra la primera ancla, la siguiente que se pulse empieza de cero', async () => {
-      ancla('P1.1').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-      fixture.nativeElement.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 0, clientY: 0 }));
-      fixture.componentRef.setInput('geocerca', { desde: null, hasta: null });   // «Empezar de nuevo»
+    it('marca los pasillos elegidos, del primero al último', async () => {
+      fixture.componentRef.setInput('geocerca', { desde: 2, hasta: 1 });
       await fixture.whenStable();
 
-      ancla('P2.3').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-      fixture.nativeElement.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 0, clientY: 0 }));
-
-      expect(elegidas.at(-1)).toEqual({ desde: 'P2.3', hasta: null });
+      expect(svg.querySelectorAll('rect.pasillo-elegible--elegido').length).toBe(2);
     });
 
-    it('mientras se arrastra la pantalla no se entera: solo al soltar', async () => {
-      // Si se enterase en vivo, sus avisos cambiarían de alto y el lienzo saltaría bajo el cursor.
-      ancla('P1.1').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-      expect(elegidas).toEqual([]);
-
-      fixture.nativeElement.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 0, clientY: 0 }));
-      expect(elegidas).toEqual([{ desde: 'P1.1', hasta: null }]);
-    });
-
-    it('Esc a medio arrastre lo cancela y deja la geocerca como estaba', async () => {
-      fixture.componentRef.setInput('geocerca', { desde: 'P1.1', hasta: 'P2.3' });
+    it('un pasillo de otra zona se ve bloqueado y no se puede pulsar', async () => {
+      fixture.componentRef.setInput('geocerca', { desde: null, hasta: null, bloqueados: [2] });
       await fixture.whenStable();
 
-      ancla('P2.1').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-      await fixture.whenStable();
-
-      expect(elegidas).toEqual([]);
-      expect(svg.querySelector('rect.geocerca')).toBeTruthy();   // la que ya había, P1.1 → P2.3
+      expect(pasillo(2).classList).toContain('pasillo-elegible--bloqueado');
+      pasillo(2).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(pulsados).toEqual([]);
     });
+
+    it('al pasar por encima de un pasillo lo dice, y al salir, null', () => {
+      pasillo(1).dispatchEvent(new PointerEvent('pointerenter'));
+      pasillo(1).dispatchEvent(new PointerEvent('pointerleave'));
+
+      expect(sobre).toEqual([1, null]);
+    });
+
+    it('las anclas ya no se eligen: se dibujan como siempre', () => {
+      expect(svg.querySelectorAll('circle.ancla').length).toBe(6);
+    });
+  });
+
+  // --- zonas pintadas por caras ---------------------------------------------------------------
+
+  it('una zona por pasillo pinta sus caras con su color, y no el rectángulo', async () => {
+    fixture.componentRef.setInput('zonas', [
+      {
+        idZone: 10,
+        nombre: 'Cocina',
+        color: 2,
+        puntos: [{ X: 1, Y: 0 }, { X: 1, Y: 5.2 }],
+        caras: [{ rackId: 'B1-2-I01', side: 'left' }, { rackId: 'B1-2-I02', side: 'left' }]
+      }
+    ]);
+    await fixture.whenStable();
+
+    expect(svg.querySelectorAll('rect.celda--zona-c2').length).toBe(2);
+    expect(svg.querySelector('rect.zona-pintada__area')).toBeNull();
+    expect(svg.querySelector('text.zona-pintada__nombre')?.textContent?.trim()).toBe('Cocina');
   });
 
   // --- el recorrido del robot -----------------------------------------------------------------

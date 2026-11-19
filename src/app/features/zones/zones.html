@@ -236,9 +236,9 @@
       @case ('geocercas') {
         <div class="tarjeta">
           <p class="aviso">
-            Una geocerca va de un ancla de pasillo a otra: <strong>P1.1 → P3.I</strong> es del pasillo 1 al 3, desde el
-            extremo inferior hasta el final del tramo inferior (<strong>.I</strong>); <strong>.S</strong> es el inicio del
-            superior. Entran las estanterías que quedan entre esos pasillos.
+            Una zona son <strong>unos pasillos en un tramo</strong>: el inferior, el superior o el pasillo completo. Entran
+            las dos caras de cada pasillo, también las de las estanterías vecinas que dan a él, porque el robot las lee al
+            pasar. Un pasillo solo puede estar en una zona por tramo.
           </p>
 
           <div class="fila">
@@ -286,7 +286,7 @@
                       <li class="lista__fila" [class.lista__fila--elegida]="store.zonaId() === g.idZone">
                         <span class="muestra" [class]="'muestra muestra--c' + (g.color ?? 0)" aria-hidden="true"></span>
                         <span class="lista__nombre">{{ g.nombre }}</span>
-                        <span class="dato">{{ g.anclas }} · {{ g.racks }} estanterías</span>
+                        <span class="dato">{{ g.anclas }} · {{ g.caras }} caras</span>
                         @if (g.fija) {
                           <span class="insignia insignia--info" title="Ya la usó un inventario">En uso</span>
                         }
@@ -307,7 +307,10 @@
                     <h2 class="tarjeta__titulo">Editar la geocerca de «{{ e.nombre }}»</h2>
                     <button type="button" class="enlace" (click)="store.limpiarGeocerca()">Cancelar</button>
                   </div>
-                  <p class="dato">Elige en el plano las dos anclas nuevas y guarda. Hasta entonces sigue la que tiene.</p>
+                  <p class="dato">Elige en el plano los pasillos y el tramo nuevos y guarda. Hasta entonces sigue la que tiene.</p>
+                  @if (store.geocercaAMano()) {
+                    <p class="aviso">Esta geocerca está dibujada a mano: se volverá a situar por pasillos.</p>
+                  }
                 } @else {
                   <h2 class="tarjeta__titulo">Situar una zona</h2>
                   <div class="campo">
@@ -342,46 +345,60 @@
                 }
                 @if (store.zonaId() !== null) {
                   @if (store.anclas().length === 0) {
-                    <p class="aviso">Este plano no tiene pasillos numerados: no hay anclas que elegir.</p>
+                    <p class="aviso">Este plano no tiene pasillos numerados: no hay pasillos que elegir.</p>
                   } @else {
-                    <!-- Las anclas se eligen en el plano, arrastrando de una a otra. -->
+                    <div class="campo">
+                      <span class="campo__etiqueta">Tramo</span>
+                      <div class="tramos" role="group" aria-label="Tramo de la zona">
+                        @for (t of tramos; track t.id) {
+                          <button
+                            type="button"
+                            class="tramos__opcion"
+                            [class.tramos__opcion--activa]="store.tramo() === t.id"
+                            [attr.aria-pressed]="store.tramo() === t.id"
+                            (click)="store.elegirTramo(t.id)"
+                          >
+                            {{ t.nombre }}
+                          </button>
+                        }
+                      </div>
+                    </div>
+
+                    <!-- Los pasillos se eligen en el plano: el primero y el último. -->
                     <div class="eleccion">
-                      @if (store.desde() === null) {
-                        <p class="dato">
-                          En el plano, <strong>pulsa un ancla y arrástrala hasta otra</strong>. También vale pulsar
-                          una y luego la otra.
-                        </p>
-                      } @else {
+                      @if (pasillosElegidos(); as p) {
                         <p class="eleccion__par">
-                          <strong>{{ store.desde() }}</strong>
-                          <span aria-hidden="true">→</span>
-                          @if (store.hasta(); as hasta) {
-                            <strong>{{ hasta }}</strong>
-                          } @else {
-                            <span class="dato">elige la otra ancla en el plano</span>
+                          <strong>{{ p }}</strong>
+                          @if (store.hasta() === null) {
+                            <span class="dato">pulsa el último pasillo (o el mismo otra vez)</span>
+                          } @else if (store.par(); as par) {
+                            <span class="dato">{{ par[0].etiqueta }} → {{ par[1].etiqueta }}</span>
                           }
                         </p>
-                        <button type="button" class="eleccion__borrar" (click)="borrarAnclas()">Empezar de nuevo</button>
+                        <button type="button" class="eleccion__borrar" (click)="store.borrarPasillos()">Empezar de nuevo</button>
+                      } @else {
+                        <p class="dato">
+                          En el plano, <strong>pulsa el primer pasillo y luego el último</strong> (el mismo dos veces para una
+                          zona de un solo pasillo). Los grises ya son de otra zona en este tramo.
+                        </p>
                       }
                     </div>
 
-                    @if (store.puntos() !== null) {
+                    @if (store.hasta() !== null) {
                       @if (store.parInvalido()) {
-                        <p class="aviso aviso--alerta">{{ geocercaInvalida }}.</p>
-                      }
-                      @if (store.racksQueEntran() === 0) {
-                        <p class="aviso aviso--alerta">
-                          Entre esas anclas no queda ninguna estantería. Elige anclas de pasillos distintos.
-                        </p>
+                        <p class="aviso aviso--alerta">{{ tramoSinAnclas }}.</p>
+                      } @else if (store.carasQueEntran() === 0) {
+                        <p class="aviso aviso--alerta">En esos pasillos no hay estanterías en este tramo.</p>
                       } @else {
-                        <p class="dato">Entran {{ store.racksQueEntran() }} estanterías (resaltadas en el plano).</p>
+                        <p class="dato">Entran {{ store.carasQueEntran() }} caras (resaltadas en el plano).</p>
                       }
                       @if (store.pisa().length > 0) {
                         <p class="aviso aviso--alerta">
-                          Se pisaría con: {{ store.pisa().join(', ') }}. Dos geocercas no pueden solaparse.
+                          Esos pasillos ya están en {{ store.pisa().join(', ') }} en este tramo. Un pasillo solo puede estar
+                          en una zona por tramo.
                         </p>
                       }
-                    } @else if (store.geocercaActual() !== null) {
+                    } @else if (store.desde() === null && store.geocercaActual() !== null) {
                       <p class="dato">Esta zona ya tiene geocerca: está resaltada en el plano.</p>
                     }
 
@@ -417,8 +434,13 @@
                     [editable]="false"
                     [resaltadas]="store.resaltadas()"
                     [zonas]="store.zonasPintadas()"
-                    [geocerca]="store.zonaId() !== null ? { desde: store.desde(), hasta: store.hasta() } : null"
-                    (geocercaCambia)="alCambiarGeocerca($event)"
+                    [geocerca]="
+                      store.zonaId() !== null
+                        ? { desde: store.desde(), hasta: store.hasta(), bloqueados: store.pasillosBloqueados() }
+                        : null
+                    "
+                    (pasilloPulsado)="store.elegirPasillo($event)"
+                    (pasilloSobre)="store.sobre.set($event)"
                   />
                 </div>
               }

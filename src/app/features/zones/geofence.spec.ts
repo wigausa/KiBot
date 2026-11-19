@@ -1,13 +1,19 @@
 import { mapaDePrueba as mapa } from './mapa-de-prueba';
 import {
+  anclasDe,
   anclasDeLaGeocerca,
   anclasDelMapa,
+  carasDeLaZona,
+  carasDelSpan,
   carasDentro,
   conQuienSePisa,
   geocercaEntre,
   geocercaValida,
+  pasillosOcupados,
   racksDentro,
-  sePisan
+  sePisan,
+  spanDeLaZona,
+  tramoDelPar
 } from './geofence';
 
 describe('geocerca por anclas', () => {
@@ -123,5 +129,68 @@ describe('geocercaValida', () => {
     expect(geocercaValida(por('P1.1'), por('P3.I'))).toBeTrue();
     expect(geocercaValida(por('P1.S'), por('P3.3'))).toBeTrue();
     expect(geocercaValida(por('P1.1'), por('P3.S'))).toBeFalse();
+  });
+});
+
+describe('zonas por pasillo (2026-11-19)', () => {
+  const caras = (lista: { rackId: string; side: string }[]) => lista.map((c) => `${c.rackId}:${c.side}`).sort();
+
+  it('el tramo sale del par de anclas', () => {
+    expect(tramoDelPar({ codigo: '1' }, { codigo: 'I' })).toBe('inf');
+    expect(tramoDelPar({ codigo: '3' }, { codigo: 'S' })).toBe('sup');
+    expect(tramoDelPar({ codigo: '3' }, { codigo: '1' })).toBe('todo');
+    expect(tramoDelPar({ codigo: '1' }, { codigo: 'S' })).toBeNull();
+  });
+
+  it('de pasillos y tramo salen las dos anclas que se guardan, en cualquier orden', () => {
+    const anclas = anclasDelMapa(mapa());
+
+    expect(anclasDe(anclas, 3, 1, 'inf')?.map((a) => a.etiqueta)).toEqual(['P1.1', 'P3.I']);
+    expect(anclasDe(anclas, 2, 2, 'sup')?.map((a) => a.etiqueta)).toEqual(['P2.S', 'P2.3']);
+    expect(anclasDe(anclas, 1, 2, 'todo')?.map((a) => a.etiqueta)).toEqual(['P1.1', 'P2.3']);
+    expect(anclasDe(anclas, 1, 9, 'todo')).toBeNull();
+  });
+
+  it('un pasillo entra con sus dos lados, también la cara del estante vecino de fuera', () => {
+    // El pasillo 1, abajo: la cara izquierda de P1-P2 y la derecha del estante pegado por fuera.
+    expect(caras(carasDelSpan(mapa(), { desde: 1, hasta: 1, tramo: 'inf' }))).toEqual([
+      'P1-P2-inf:left',
+      'fuera-P1:right'
+    ]);
+  });
+
+  it('dos pasillos toman todas las caras que dan a ellos, y nada del otro tramo', () => {
+    expect(caras(carasDelSpan(mapa(), { desde: 1, hasta: 2, tramo: 'inf' }))).toEqual([
+      'P1-P2-inf:left',
+      'P1-P2-inf:right',
+      'P2-P3-inf:left',
+      'fuera-P1:right'
+    ]);
+    expect(caras(carasDelSpan(mapa(), { desde: 1, hasta: 2, tramo: 'sup' }))).toEqual([
+      'P1-P2-sup:left',
+      'P1-P2-sup:right'
+    ]);
+  });
+
+  it('una zona guardada se lee como pasillos y tramo; una dibujada a mano, con la regla vieja', () => {
+    const anclas = anclasDelMapa(mapa());
+    const porAnclas = { IdZone: 10, Name: 'A', Shape: 'rect', Points: [...geocercaEntre(anclas[0], anclas[5])] }; // P1.1 → P2.I
+    const aMano = { IdZone: 20, Name: 'B', Shape: 'rect', Points: [{ X: 0.5, Y: 0 }, { X: 3, Y: 4 }] };
+
+    expect(spanDeLaZona(anclas, porAnclas)).toEqual({ desde: 1, hasta: 2, tramo: 'inf' });
+    expect(caras(carasDeLaZona(mapa(), anclas, porAnclas)).length).toBe(4);
+    expect(spanDeLaZona(anclas, aMano)).toBeNull();
+    expect(caras(carasDeLaZona(mapa(), anclas, aMano))).toEqual(['P1-P2-inf:left', 'P1-P2-inf:right']);
+  });
+
+  it('los pasillos de otra zona en ese tramo quedan ocupados; en el otro tramo, libres', () => {
+    const anclas = anclasDelMapa(mapa());
+    const m = mapa([{ IdZone: 20, Name: 'Sala', Shape: 'rect', Points: [...geocercaEntre(anclas[4], anclas[9])] }]); // P2.1 → P3.I
+
+    expect([...pasillosOcupados(m, anclas, 'inf', 10).keys()].sort()).toEqual([2, 3]);
+    expect(pasillosOcupados(m, anclas, 'inf', 10).get(2)).toBe(20);
+    expect(pasillosOcupados(m, anclas, 'sup', 10).size).toBe(0);
+    // La propia zona no se bloquea a sí misma al editarla.
+    expect(pasillosOcupados(m, anclas, 'inf', 20).size).toBe(0);
   });
 });

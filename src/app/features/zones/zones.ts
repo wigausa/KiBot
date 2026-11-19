@@ -8,13 +8,13 @@ import { KiBotIcon } from '../../shared/ui/kibot-icon/kibot-icon';
 import { KiBotLoadingIndicator } from '../../shared/ui/kibot-loading-indicator/kibot-loading-indicator';
 import { KiBotSelect, KiBotSelectOpcion } from '../../shared/ui/kibot-select/kibot-select';
 import { rejillaDelMapa } from '../box-search/box-search';
-import { GeocercaElegida, PlanCanvas } from '../warehouse-map/plan-canvas/plan-canvas';
-import { GEOCERCA_INVALIDA } from './geofence';
+import { PlanCanvas } from '../warehouse-map/plan-canvas/plan-canvas';
+import { TRAMO_SIN_ANCLAS, TramoDeZona } from './geofence';
 import { PestanaDeZonas, ZonesStore } from './zones.store';
 
 /**
  * Zonas: las de la compañía —manuales o de la API del cliente, como en Witag— y sus geocercas en el
- * plano, por dos anclas de pasillo.
+ * plano, por pasillos y tramo (2026-11-19; antes, por dos anclas).
  *
  * <p>Desde noviembre de 2026 vive dentro de «Planos y zonas»: con `embebido`, la pestaña llega por
  * `pestana` y el título, el selector de compañía y las pestañas propias los pone el contenedor.</p>
@@ -34,7 +34,14 @@ export class Zones implements OnInit {
   protected readonly store = inject(ZonesStore);
   private readonly companias = inject(CompanyStore);
 
-  protected readonly geocercaInvalida = GEOCERCA_INVALIDA;
+  protected readonly tramoSinAnclas = TRAMO_SIN_ANCLAS;
+
+  /** Los tres tramos que sabe recorrer el robot. */
+  protected readonly tramos: readonly { id: TramoDeZona; nombre: string }[] = [
+    { id: 'inf', nombre: 'Inferior' },
+    { id: 'sup', nombre: 'Superior' },
+    { id: 'todo', nombre: 'Todo el pasillo' }
+  ];
 
   readonly embebido = input(false);
   readonly pestana = input<PestanaDeZonas | null>(null);
@@ -110,14 +117,13 @@ export class Zones implements OnInit {
     this.store.elegirZona(v === '' ? null : Number(v));
   }
 
-  /** Las anclas que se van eligiendo en el plano: en vivo mientras se arrastra de una a otra. */
-  protected alCambiarGeocerca(geocerca: GeocercaElegida): void {
-    this.store.desde.set(geocerca.desde);
-    this.store.hasta.set(geocerca.hasta);
-  }
-
-  protected borrarAnclas(): void {
-    this.store.desde.set(null);
-    this.store.hasta.set(null);
-  }
+  /** Lo que se dice de los pasillos elegidos: «Pasillos 24 a 25», o el primero mientras falta el otro. */
+  protected readonly pasillosElegidos = computed(() => {
+    const d = this.store.desde();
+    const h = this.store.hasta();
+    if (d === null) return null;
+    if (h === null) return `Pasillo ${d}`;
+    const [lo, hi] = [Math.min(d, h), Math.max(d, h)];
+    return lo === hi ? `Pasillo ${lo}` : `Pasillos ${lo} a ${hi}`;
+  });
 }

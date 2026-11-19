@@ -93,13 +93,16 @@ describe('ZonesStore', () => {
   });
 
   it('guarda la geocerca como versión nueva del plano entero, sin perder lo que KiBot no dibuja', async () => {
-    api.mapa.Zones = [{ IdZone: 20, Name: 'Sala', Shape: 'rect', Points: [{ X: 3.56, Y: 9.25 }, { X: 7.12, Y: 18.5 }] }];
+    api.mapa.Zones = [{ IdZone: 20, Name: 'Sala', Shape: 'rect', Points: [{ X: 3.56, Y: 10.25 }, { X: 7.12, Y: 18.5 }] }];
     await store.elegirPlano('map-1');
     store.elegirZona(10);
-    store.desde.set('P1.1');
-    store.hasta.set('P3.I');
+    store.elegirTramo('inf');
+    store.elegirPasillo(1);
+    store.elegirPasillo(3);
 
-    expect(store.racksQueEntran()).toBe(2);
+    expect(store.par()?.map((a) => a.etiqueta)).toEqual(['P1.1', 'P3.I']);
+    // Los dos lados de los pasillos 1, 2 y 3 abajo: 5 caras (la izquierda de fuera-P1 no da a ninguno).
+    expect(store.carasQueEntran()).toBe(5);
     expect(store.puedeGuardarGeocerca()).toBeTrue();
 
     await store.guardarGeocerca();
@@ -107,48 +110,96 @@ describe('ZonesStore', () => {
     const enviado = api.guardados[0] as WarehouseMap & { Doors?: unknown[] };
     expect(enviado.Doors).toEqual([{ DoorId: 'D1' }]);
     expect(enviado.Zones).toEqual([
-      { IdZone: 20, Name: 'Sala', Shape: 'rect', Points: [{ X: 3.56, Y: 9.25 }, { X: 7.12, Y: 18.5 }] },
+      { IdZone: 20, Name: 'Sala', Shape: 'rect', Points: [{ X: 3.56, Y: 10.25 }, { X: 7.12, Y: 18.5 }] },
       { IdZone: 10, Name: 'Cocina', Shape: 'rect', Points: [{ X: 0, Y: 0 }, { X: 7.12, Y: 8.25 }] }
     ]);
     expect(store.guardado().status).toBe('ready');
   });
 
-  it('no deja guardar una geocerca que pisa otra, ni una sin estanterías', async () => {
-    api.mapa.Zones = [{ IdZone: 20, Name: 'Sala', Shape: 'rect', Points: [{ X: 0, Y: 0 }, { X: 3.56, Y: 9.25 }] }];
+  it('un pasillo que ya es de otra zona en ese tramo no se puede elegir ni guardar', async () => {
+    // Sala: pasillos 2 y 3, abajo (P2.1 → P3.I).
+    api.mapa.Zones = [{ IdZone: 20, Name: 'Sala', Shape: 'rect', Points: [{ X: 3.56, Y: 0 }, { X: 7.12, Y: 8.25 }] }];
     await store.elegirPlano('map-1');
     store.elegirZona(10);
+    store.elegirTramo('inf');
 
-    store.desde.set('P1.1');
-    store.hasta.set('P3.I');
+    expect(store.pasillosBloqueados().sort()).toEqual([2, 3]);
+    store.elegirPasillo(2);
+    expect(store.desde()).toBeNull();
+
+    // De 1 a 3 pasa por los de Sala: no se guarda.
+    store.elegirPasillo(1);
+    store.hasta.set(3);
     expect(store.pisa()).toEqual(['Sala']);
     expect(store.puedeGuardarGeocerca()).toBeFalse();
 
-    store.desde.set('P1.1');
-    store.hasta.set('P1.3');
-    expect(store.racksQueEntran()).toBe(0);
+    // El mismo pasillo 2 arriba sí está libre.
+    store.elegirTramo('sup');
+    store.borrarPasillos();
+    store.elegirPasillo(2);
+    store.elegirPasillo(2);
+    expect(store.pisa()).toEqual([]);
+    expect(store.puedeGuardarGeocerca()).toBeTrue();
+  });
+
+  it('una zona de un solo pasillo tiene sus dos lados', async () => {
+    await store.elegirPlano('map-1');
+    store.elegirZona(10);
+    store.elegirTramo('inf');
+    store.elegirPasillo(1);
+    store.elegirPasillo(1);
+
+    expect(store.par()?.map((a) => a.etiqueta)).toEqual(['P1.1', 'P1.I']);
+    expect(store.carasQueEntran()).toBe(2);
+    expect(store.puedeGuardarGeocerca()).toBeTrue();
+  });
+
+  it('con el primer pasillo elegido, el que está bajo el cursor enseña lo que entraría', async () => {
+    await store.elegirPlano('map-1');
+    store.elegirZona(10);
+    store.elegirTramo('inf');
+    store.elegirPasillo(1);
+
+    expect(store.resaltadas().length).toBe(2);
+    store.sobre.set(2);
+    expect(store.resaltadas().length).toBe(4);
+    // Solo es vista previa: hasta el segundo clic no hay nada que guardar.
+    expect(store.carasQueEntran()).toBe(0);
     expect(store.puedeGuardarGeocerca()).toBeFalse();
   });
 
-  it('al elegir una zona que ya tiene geocerca, precarga sus anclas', async () => {
+  it('al elegir una zona que ya tiene geocerca, precarga sus pasillos y su tramo', async () => {
     api.mapa.Zones = [{ IdZone: 10, Name: 'Cocina', Shape: 'rect', Points: [{ X: 0, Y: 10.25 }, { X: 3.56, Y: 18.5 }] }];
     await store.elegirPlano('map-1');
 
     store.elegirZona(10);
 
-    expect(store.desde()).toBe('P1.S');
-    expect(store.hasta()).toBe('P2.3');
+    expect(store.desde()).toBe(1);
+    expect(store.hasta()).toBe(2);
+    expect(store.tramo()).toBe('sup');
     expect(store.resaltadas().map((c) => c.rackId)).toEqual(['P1-P2-sup', 'P1-P2-sup']);
   });
 
-  it('una zona que ya usó un inventario se puede mover: precarga sus anclas, avisa y deja guardar', async () => {
+  it('una geocerca dibujada a mano se abre vacía, para volver a situarla por pasillos', async () => {
+    api.mapa.Zones = [{ IdZone: 10, Name: 'Cocina', Shape: 'rect', Points: [{ X: 0.5, Y: 0 }, { X: 3, Y: 4 }] }];
+    await store.elegirPlano('map-1');
+
+    store.elegirZona(10);
+
+    expect(store.geocercaAMano()).toBeTrue();
+    expect(store.desde()).toBeNull();
+    // Hasta entonces se ve lo que tiene, con la regla vieja.
+    expect(store.resaltadas().map((c) => c.rackId)).toEqual(['P1-P2-inf', 'P1-P2-inf']);
+  });
+
+  it('una zona que ya usó un inventario se puede mover: avisa y deja guardar', async () => {
     api.mapa.Zones = [{ IdZone: 10, Name: 'Cocina', Shape: 'rect', Points: [{ X: 0, Y: 10.25 }, { X: 3.56, Y: 18.5 }] }];
     api.enUso = [{ IdZone: 10, Inventories: ['Octubre'] }];
     await store.elegirPlano('map-1');
 
     store.elegirZona(10);
     expect(store.desde()).not.toBeNull();
-    store.desde.set('P1.1');
-    store.hasta.set('P2.I');
+    store.elegirTramo('inf');
 
     expect(store.zonaEnUso()).toEqual(['Octubre']);
     expect(store.puedeGuardarGeocerca()).toBeTrue();
@@ -160,20 +211,24 @@ describe('ZonesStore', () => {
     await store.elegirPlano('map-1');
 
     store.elegirZona(10);
-    store.desde.set('P1.1');
-    store.hasta.set('P2.I');
+    store.elegirTramo('inf');
+    store.elegirPasillo(1);
+    store.elegirPasillo(2);
 
     expect(store.zonaEnUso()).toBeNull();
     expect(store.puedeGuardarGeocerca()).toBeTrue();
   });
 
-  it('no deja guardar una geocerca con un par de anclas que el robot no sabe recorrer', async () => {
+  it('si al plano le faltan las anclas de ese tramo, no se guarda y se dice por qué', async () => {
+    api.mapa.Aisles = api.mapa.Aisles.map((a) =>
+      a.Number === 3 ? { ...a, Anchors: a.Anchors.filter((p) => p.Code !== '3') } : a
+    );
     await store.elegirPlano('map-1');
     store.elegirZona(10);
+    store.elegirTramo('sup');
+    store.elegirPasillo(1);
+    store.elegirPasillo(3);
 
-    store.desde.set('P1.1');
-    store.hasta.set('P3.S');
-    expect(store.racksQueEntran()).toBeGreaterThan(0);
     expect(store.parInvalido()).toBeTrue();
     expect(store.puedeGuardarGeocerca()).toBeFalse();
 
@@ -182,17 +237,6 @@ describe('ZonesStore', () => {
     expect(api.guardados).toEqual([]);
     const g = store.guardado();
     expect(g.status).toBe('error');
-    if (g.status === 'error') expect(g.message).toBe('Una zona tiene que ir de .1 a .I, de .S a .3 o de .1 a .3');
-  });
-
-  it('el par vale en cualquier orden: de .3 a .S son los tramos superiores', async () => {
-    await store.elegirPlano('map-1');
-    store.elegirZona(10);
-
-    store.desde.set('P3.3');
-    store.hasta.set('P1.S');
-
-    expect(store.parInvalido()).toBeFalse();
-    expect(store.puedeGuardarGeocerca()).toBeTrue();
+    if (g.status === 'error') expect(g.message).toContain('no tienen las anclas de ese tramo');
   });
 });
