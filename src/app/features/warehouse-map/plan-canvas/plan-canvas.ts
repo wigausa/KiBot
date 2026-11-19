@@ -13,7 +13,7 @@ import {
 } from '@angular/core';
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 
-import { geocercaValida } from '../../zones/geofence';
+import { anclasDelMapa, carasDeLaZona } from '../../zones/geofence';
 import { codigoDeAncla, WarehouseAisle, WarehouseMap } from '../warehouse-map.models';
 
 /** Las tres piezas que se pueden colocar. No hay más, y eso es lo que mantiene el plano sano. */
@@ -42,8 +42,11 @@ const PIXELES_DE_TRAZO = 0.4;
 /** Hasta dónde se puede acercar: ocho veces el plano entero. */
 const ZOOM_MAXIMO = 8;
 
-/** Los tamaños de tramo que dijo el cliente; el 9, del CAD del cooler 2 (2026-10-26). */
-export const LARGOS_DE_BLOQUE = [7, 9, 13, 14] as const;
+/**
+ * Los tamaños de tramo que dijo el cliente; el 9, del CAD del cooler 2 (2026-10-26); el 8, del mapa
+ * del robot del 18 de noviembre (tramo superior de los pasillos 12, 13 y 14).
+ */
+export const LARGOS_DE_BLOQUE = [7, 8, 9, 13, 14] as const;
 export type LargoDeBloque = (typeof LARGOS_DE_BLOQUE)[number];
 
 /** Lo que el lienzo pide cambiar del plano. Lo aplica la pantalla, que es quien tiene el texto. */
@@ -62,10 +65,14 @@ export type PlanCanvasAction =
   /** Quita un muro del mapa por su id: `M01` es uno por coordenadas; `ME4-5.inferior`, el tramo de una columna. */
   | { tipo: 'quitar-muro'; wallId: string };
 
-/** Las dos anclas de una geocerca, por su etiqueta. La segunda falta mientras se elige. */
+/**
+ * La zona que se está situando, por pasillos (2026-11-19): el primero y el último, este falta
+ * mientras se elige. Los bloqueados ya tienen otra zona en ese tramo y no se pueden pulsar.
+ */
 export interface GeocercaElegida {
-  readonly desde: string | null;
-  readonly hasta: string | null;
+  readonly desde: number | null;
+  readonly hasta: number | null;
+  readonly bloqueados?: readonly number[];
 }
 
 /** Una cara de estantería que hay que señalar: la de una caja buscada, o una de sus candidatas. */
@@ -99,6 +106,11 @@ export interface ZonaPintada {
   /** 0 a {@link COLORES_DE_ZONA}-1: el mismo número da el mismo color en todas las pantallas. */
   readonly color: number;
   readonly puntos: readonly { X: number; Y: number }[];
+  /**
+   * Sus caras (2026-11-19: una zona son las caras que dan a sus pasillos). Con ellas se pintan esas
+   * celdas con su color; sin ellas, el rectángulo de la geocerca.
+   */
+  readonly caras?: readonly CaraResaltada[];
   /** La que se está editando: se dibuja con borde discontinuo. */
   readonly actual?: boolean;
   /** Ya la usó un inventario: su geocerca no se mueve. Borde más grueso. */
@@ -116,6 +128,7 @@ export function zonasPintadasDe(
   map: WarehouseMap,
   nombre: (idZone: number) => string | null = () => null
 ): ZonaPintada[] {
+  const anclas = anclasDelMapa(map);
   return [...(map.Zones ?? [])]
     .filter((z) => z.Points.length >= 2)
     .sort((a, b) => a.IdZone - b.IdZone)
@@ -123,7 +136,8 @@ export function zonasPintadasDe(
       idZone: z.IdZone,
       nombre: nombre(z.IdZone) ?? z.Name,
       color: i % COLORES_DE_ZONA,
-      puntos: z.Points
+      puntos: z.Points,
+      caras: carasDeLaZona(map, anclas, z)
     }));
 }
 
@@ -239,11 +253,16 @@ export class PlanCanvas {
 
   readonly accion = output<PlanCanvasAction>();
 
-  /** El rectángulo de cada zona pintada, en coordenadas del lienzo, con el sitio de su nombre. */
+  /**
+   * El rectángulo de cada zona pintada, en coordenadas del lienzo, con el sitio de su nombre. Una zona
+   * por pasillo se pinta en sus celdas (`celdas`): aquí solo da el sitio del nombre (`area` falso).
+   */
   protected readonly rectangulosDeZona = computed(() =>
     this.zonas().map((z) => {
-      const xs = z.puntos.map((p) => p.X);
-      const ys = z.puntos.map((p) => p.Y);
+      const porCaras = (z.caras?.length ?? 0) > 0;
+      const esquinas = porCaras ? this.esquinasDeCaras(z.caras!) : z.puntos.map((p) => ({ X: p.X, Y: p.Y }));
+      const xs = esquinas.map((p) => p.X);
+      const ys = esquinas.map((p) => p.Y);
       const x = Math.min(...xs);
       const y = Math.min(...ys);
       const ancho = Math.max(...xs) - x;
@@ -255,6 +274,7 @@ export class PlanCanvas {
           `zona-pintada zona-pintada--c${z.color}` +
           (z.actual ? ' zona-pintada--actual' : '') +
           (z.fija ? ' zona-pintada--fija' : ''),
+        area: !porCaras,
         x,
         y: this.yDe(y, fondo),
         ancho,
@@ -267,14 +287,16 @@ export class PlanCanvas {
   );
 
   /**
-   * La geocerca que se está eligiendo, por las etiquetas de sus anclas (`P1.1`, `P3.I`). Con algo
-   * aquí el lienzo entra en <b>modo geocerca</b>: las anclas se pulsan y se arrastra de una a otra.
-   * Null es el lienzo de siempre.
+   * La zona que se está situando, por pasillos. Con algo aquí el lienzo entra en <b>modo geocerca</b>:
+   * los pasillos se pulsan (el primero y el último). Null es el lienzo de siempre.
    */
   readonly geocerca = input<GeocercaElegida | null>(null);
 
-  /** Las anclas que se van eligiendo: al pulsar la primera, al pasar por encima de otras y al soltar. */
-  readonly geocercaCambia = output<GeocercaElegida>();
+  /** Se pulsó un pasillo libre, por su número. */
+  readonly pasilloPulsado = output<number>();
+
+  /** El pasillo bajo el cursor en modo geocerca (null al salir), para enseñar lo que entraría. */
+  readonly pasilloSobre = output<number | null>();
 
   /**
    * Por dónde pasó el robot, en metros del plano. Se dibuja dentro del espejo, como todo lo demás:
@@ -373,8 +395,30 @@ export class PlanCanvas {
     () => new Set(this.resaltadas().map((c) => `${c.rackId}-${c.side}`))
   );
 
-  // Mientras se arrastra una geocerca manda lo que entra en vivo; si no, lo que diga la pantalla.
-  protected readonly hayResaltado = computed(() => this.dentroEnVivo() !== null || this.clavesResaltadas().size > 0);
+  protected readonly hayResaltado = computed(() => this.clavesResaltadas().size > 0);
+
+  /** El color de zona de cada cara de una zona por pasillo, para pintar sus celdas. */
+  private readonly colorDeCara = computed(() => {
+    const colores = new Map<string, number>();
+    for (const z of this.zonas()) for (const c of z.caras ?? []) colores.set(`${c.rackId}-${c.side}`, z.color);
+    return colores;
+  });
+
+  /** Las esquinas de las celdas de esas caras, en metros del plano. */
+  private esquinasDeCaras(caras: readonly CaraResaltada[]): { X: number; Y: number }[] {
+    const ancho = this.anchoBloque() / 2;
+    const porRack = new Map(this.map().ShelvingUnits.map((u) => [u.RackId, u] as const));
+    return caras.flatMap((c) => {
+      const u = porRack.get(c.rackId);
+      if (!u) return [];
+      const x = c.side === 'left' ? u.CenterX - ancho : u.CenterX;
+      const y = u.CenterY - u.Length / 2;
+      return [
+        { X: x, Y: y },
+        { X: x + ancho, Y: y + u.Length }
+      ];
+    });
+  }
 
   private readonly svg = viewChild<ElementRef<SVGSVGElement>>('lienzo');
 
@@ -650,6 +694,9 @@ export class PlanCanvas {
    */
   protected readonly celdas = computed(() => {
     const ancho = this.anchoBloque() / 2;
+    // Con zonas pintadas por caras, lo que no es de ninguna va en neutro: si no, el color de las celdas
+    // se confunde con el de varias zonas.
+    const hayZonas = this.colorDeCara().size > 0;
 
     return this.map().ShelvingUnits.flatMap((u) =>
       u.Faces.map((f) => ({
@@ -659,7 +706,9 @@ export class PlanCanvas {
         ancho,
         fondo: u.Length,
         huerfana: f.AisleId === null,
-        resaltada: this.dentroEnVivo()?.has(u.RackId) ?? this.clavesResaltadas().has(`${u.RackId}-${f.Side}`)
+        resaltada: this.clavesResaltadas().has(`${u.RackId}-${f.Side}`),
+        zona: this.colorDeCara().get(`${u.RackId}-${f.Side}`) ?? null,
+        fuera: hayZonas && !this.colorDeCara().has(`${u.RackId}-${f.Side}`)
       }))
     );
   });
@@ -740,145 +789,41 @@ export class PlanCanvas {
 
   protected readonly eligiendoGeocerca = computed(() => this.geocerca() !== null);
 
-  /** El ancla desde la que se está arrastrando, mientras se arrastra. */
-  private readonly anclaInicio = signal<string | null>(null);
-
   /**
-   * Con un clic sobre un ancla, sin arrastrar, la primera queda puesta y se espera la segunda: así
-   * también se elige pulsando una y luego otra.
+   * Los pasillos que se pueden pulsar en modo geocerca: la calle entera es la zona de toque. Los
+   * elegidos se ven marcados (del primero al último) y los de otra zona, bloqueados.
    */
-  private esperandoSegunda: string | null = null;
-
-  /**
-   * El ancla sobre la que está el cursor mientras se arrastra. Vive solo aquí: la pantalla se
-   * entera al soltar. Si se enterase en vivo, sus avisos cambiarían de alto y el lienzo saltaría
-   * debajo del cursor en pleno gesto.
-   */
-  private readonly destinoEnVivo = signal<string | null>(null);
-
-  /** Las dos anclas que se ven: las del arrastre en curso, o las que ya tiene la pantalla. */
-  private readonly parQueSeVe = computed(() => {
-    const inicio = this.anclaInicio();
-    if (inicio !== null) return { desde: inicio, hasta: this.destinoEnVivo() };
+  protected readonly pasillosElegibles = computed(() => {
     const g = this.geocerca();
-    return { desde: g?.desde ?? null, hasta: g?.hasta ?? null };
+    if (g === null) return [];
+    const bloqueados = new Set(g.bloqueados ?? []);
+    const extremos = [g.desde, g.hasta].filter((n): n is number => n !== null);
+    const lo = extremos.length ? Math.min(...extremos) : null;
+    const hi = extremos.length ? Math.max(...extremos) : null;
+    return this.pasillos()
+      .filter((a) => a.Number !== null)
+      .map((a) => {
+        const numero = a.Number as number;
+        return {
+          id: a.AisleId,
+          numero,
+          x: a.X - a.Width / 2,
+          y: a.Y - a.Length / 2,
+          ancho: a.Width,
+          fondo: a.Length,
+          elegido: lo !== null && hi !== null && numero >= lo && numero <= hi,
+          bloqueado: bloqueados.has(numero)
+        };
+      });
   });
 
-  /** El rectángulo de la geocerca elegida —o la que se está eligiendo—, y si el robot la acepta. */
-  protected readonly rectanguloDeGeocerca = computed(() => {
-    const par = this.parQueSeVe();
-    const a = this.anclas().find((x) => x.id === par.desde);
-    const b = this.anclas().find((x) => x.id === par.hasta);
-    if (!a || !b) return null;
-
-    const x = Math.min(a.x, b.x);
-    const y = Math.min(a.y, b.y);
-    return {
-      x,
-      y,
-      ancho: Math.abs(a.x - b.x),
-      fondo: Math.abs(a.y - b.y),
-      valida: geocercaValida(a, b)
-    };
-  });
-
-  /** Si un ancla es una de las dos elegidas —o de las del arrastre en curso—. */
-  protected esElegida(id: string): boolean {
-    const par = this.parQueSeVe();
-    return this.eligiendoGeocerca() && (par.desde === id || par.hasta === id);
-  }
-
-  /**
-   * Las estanterías que entran mientras se arrastra, para señalarlas en vivo sin esperar a soltar.
-   * El centro dentro, borde incluido, como lo cuenta el backend.
-   */
-  private readonly dentroEnVivo = computed(() => {
-    const r = this.anclaInicio() !== null ? this.rectanguloDeGeocerca() : null;
-    if (r === null) return null;
-    return new Set(
-      this.map()
-        .ShelvingUnits.filter(
-          (u) => u.CenterX >= r.x && u.CenterX <= r.x + r.ancho && u.CenterY >= r.y && u.CenterY <= r.y + r.fondo
-        )
-        .map((u) => u.RackId)
-    );
-  });
-
-  /** Mientras se arrastra: si con esa ancla de destino el par sería válido. */
-  protected esDestinoValido(codigo: string): boolean {
-    const inicio = this.anclas().find((a) => a.id === (this.anclaInicio() ?? this.esperandoSegunda));
-    return inicio !== undefined && geocercaValida(inicio, { codigo });
-  }
-
-  protected readonly eligiendoDestino = computed(() => this.anclaInicio() !== null);
-
-  /** Pulsar un ancla: empieza la geocerca desde ella, o la termina si ya había una esperando. */
-  protected empezarGeocerca(id: string, evento: PointerEvent): void {
-    if (!this.eligiendoGeocerca()) return;
+  protected pulsarPasillo(numero: number, bloqueado: boolean, evento: Event): void {
     evento.stopPropagation();
-    evento.preventDefault();
-
-    // Solo se espera la segunda si la pantalla sigue con esa primera sola: si la borró («Empezar de
-    // nuevo») o eligió otra cosa, la espera ya no vale y esta ancla empieza una geocerca nueva.
-    const g = this.geocerca();
-    if (this.esperandoSegunda !== null && (g?.desde !== this.esperandoSegunda || g?.hasta !== null)) {
-      this.esperandoSegunda = null;
-    }
-
-    if (this.esperandoSegunda !== null && this.esperandoSegunda !== id) {
-      this.geocercaCambia.emit({ desde: this.esperandoSegunda, hasta: id });
-      this.esperandoSegunda = null;
-      return;
-    }
-
-    this.esperandoSegunda = null;
-    this.anclaInicio.set(id);
-    this.destinoEnVivo.set(null);
+    if (!bloqueado) this.pasilloPulsado.emit(numero);
   }
 
-  /** El ancla más cercana al cursor, a menos de unos 16 px, que no sea la de partida. */
-  private anclaCercana(evento: PointerEvent): string | null {
-    const punto = this.enMetros(evento);
-    if (punto === null) return null;
-
-    const alcance = this.trazo() * 40;
-    let mejor: string | null = null;
-    let menor = alcance;
-    for (const a of this.anclas()) {
-      if (a.id === this.anclaInicio()) continue;
-      const d = Math.hypot(a.x - punto.x, a.y - punto.y);
-      if (d <= menor) {
-        menor = d;
-        mejor = a.id;
-      }
-    }
-    return mejor;
-  }
-
-  /** Arrastrando desde un ancla: la de destino se imanta y la geocerca se ve en vivo, en el lienzo. */
-  private moverGeocerca(evento: PointerEvent): void {
-    if (this.anclaInicio() === null) return;
-    this.destinoEnVivo.set(this.anclaCercana(evento));
-  }
-
-  /**
-   * Soltar: sobre un ancla la deja puesta; sobre nada, la primera se queda esperando la segunda.
-   * Es ahora, y no antes, cuando la pantalla se entera.
-   */
-  private soltarGeocerca(evento: PointerEvent): void {
-    const inicio = this.anclaInicio();
-    if (inicio === null) return;
-
-    const destino = this.anclaCercana(evento);
-    this.anclaInicio.set(null);
-    this.destinoEnVivo.set(null);
-
-    if (destino === null) {
-      this.esperandoSegunda = inicio;
-      this.geocercaCambia.emit({ desde: inicio, hasta: null });
-    } else {
-      this.geocercaCambia.emit({ desde: inicio, hasta: destino });
-    }
+  protected sobrePasillo(numero: number | null): void {
+    this.pasilloSobre.emit(numero);
   }
 
   protected readonly marcasX = computed(() => this.marcas(this.plano().X, this.plano().Width));
@@ -1166,10 +1111,6 @@ export class PlanCanvas {
   }
 
   protected mover(evento: PointerEvent): void {
-    if (this.anclaInicio() !== null) {
-      this.moverGeocerca(evento);
-      return;
-    }
     if (this.desplazando !== null) {
       this.moverLienzo(evento);
       return;
@@ -1182,10 +1123,6 @@ export class PlanCanvas {
 
   protected soltar(evento: PointerEvent): void {
     this.desplazando = null;
-    if (this.anclaInicio() !== null) {
-      this.soltarGeocerca(evento);
-      return;
-    }
 
     const pieza = this.arrastrando();
     if (pieza === null) return;
@@ -1202,17 +1139,6 @@ export class PlanCanvas {
 
   /** Esc: suelta lo que se arrastra sin colocarlo, o deja de editar el bloque seleccionado. */
   protected cancelar(): void {
-    // Arrastrando desde un ancla: se cancela y la pantalla sigue con lo que tenía.
-    if (this.anclaInicio() !== null) {
-      this.anclaInicio.set(null);
-      this.destinoEnVivo.set(null);
-      return;
-    }
-    // Con la primera esperando la segunda: deja de esperar, y la primera se queda sola.
-    if (this.esperandoSegunda !== null) {
-      this.esperandoSegunda = null;
-      return;
-    }
     if (this.arrastrando() !== null) {
       this.arrastrando.set(null);
       this.huecoActivo.set(null);

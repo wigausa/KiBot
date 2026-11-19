@@ -107,6 +107,20 @@
   stroke: var(--kibot-warning-strong);
 }
 
+// Con zonas pintadas por caras, las celdas que no son de ninguna van en neutro.
+.celda--fuera {
+  fill: color-mix(in srgb, var(--kibot-fg) 16%, var(--kibot-surface));
+  stroke: color-mix(in srgb, var(--kibot-fg) 32%, var(--kibot-surface));
+}
+
+// Las caras de una zona por pasillo, con el color de la zona (2026-11-19).
+@for $i from 0 through 5 {
+  .celda--zona-c#{$i} {
+    fill: var(--kibot-zona-#{$i});
+    stroke: var(--kibot-zona-#{$i});
+  }
+}
+
 // Buscar caja (B12): con alguna cara senalada, el resto se atenua para que se vea donde mirar,
 // sin borrarlo: las estanterias tienen que seguir viendose para orientarse.
 .celda--apagada {
@@ -190,57 +204,35 @@
 
 // --- elegir una geocerca ------------------------------------------------------------------
 
-.geocerca {
-  fill: var(--kibot-accent);
-  fill-opacity: 0.18;
-  stroke: var(--kibot-accent-strong);
-  pointer-events: none;
-}
-
-.geocerca--invalida {
-  fill: var(--kibot-error);
-  stroke: var(--kibot-error-strong);
-  stroke-dasharray: 1 0.6;
-}
-
-.ancla-elegible {
-  cursor: crosshair;
-}
-
-// Invisible pero pulsable: el punto es pequeño y apuntarle exacto costaría.
-.ancla-elegible__toque {
+// Cada pasillo es un botón: se pulsa el primero y el último de la zona.
+.pasillo-elegible {
   fill: transparent;
+  stroke: transparent;
+  cursor: pointer;
+  transition: fill var(--kibot-motion-fast);
 }
 
-.ancla-elegible__punto {
-  fill: var(--kibot-surface);
+.pasillo-elegible:hover {
+  fill: var(--kibot-accent);
+  fill-opacity: 0.25;
+}
+
+.pasillo-elegible--elegido {
+  fill: var(--kibot-accent);
+  fill-opacity: 0.35;
   stroke: var(--kibot-accent-strong);
-  transition: r var(--kibot-motion-fast);
 }
 
-.ancla-elegible:hover .ancla-elegible__punto {
-  fill: var(--kibot-accent);
+// Ya es de otra zona en este tramo: no se puede tomar.
+.pasillo-elegible--bloqueado {
+  fill: var(--kibot-fg-muted);
+  fill-opacity: 0.35;
+  cursor: not-allowed;
 }
 
-.ancla-elegible--elegida .ancla-elegible__punto {
-  fill: var(--kibot-accent-strong);
-}
-
-// Mientras se arrastra: a cuáles se puede llegar y a cuáles no, antes de soltar.
-.ancla-elegible--valida .ancla-elegible__punto {
-  fill: var(--kibot-accent);
-}
-
-.ancla-elegible--invalida .ancla-elegible__punto {
-  stroke: var(--kibot-fg-muted);
-  opacity: 0.45;
-}
-
-.ancla-elegible__etiqueta {
-  fill: var(--kibot-accent-strong);
-  stroke: var(--kibot-surface-variant);
-  font-weight: var(--kibot-font-weight-bold);
-  pointer-events: none;
+.pasillo-elegible--bloqueado:hover {
+  fill: var(--kibot-fg-muted);
+  fill-opacity: 0.35;
 }
 
 // El número va por debajo de la zona de pulsación del ancla .1 (30 trazos de radio) y no recibe el

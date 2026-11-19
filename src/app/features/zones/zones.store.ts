@@ -7,14 +7,16 @@ import { Async } from '../warehouse-map/warehouse-map.store';
 import { ZonaPintada, zonasPintadasDe } from '../warehouse-map/plan-canvas/plan-canvas';
 import {
   Ancla,
+  anclasDe,
   anclasDeLaGeocerca,
   anclasDelMapa,
-  carasDentro,
-  conQuienSePisa,
-  GEOCERCA_INVALIDA,
+  carasDeLaZona,
+  carasDelSpan,
   geocercaEntre,
-  geocercaValida,
-  racksDentro
+  pasillosOcupados,
+  spanDeLaZona,
+  TRAMO_SIN_ANCLAS,
+  TramoDeZona
 } from './geofence';
 import { ZonesApiService } from './zones-api.service';
 import {
@@ -102,8 +104,13 @@ export class ZonesStore {
 
   readonly planoId = signal<string | null>(null);
   readonly zonaId = signal<number | null>(null);
-  readonly desde = signal<string | null>(null);
-  readonly hasta = signal<string | null>(null);
+  /** El primer pasillo elegido (2026-11-19: la zona se elige por pasillos, no por anclas). */
+  readonly desde = signal<number | null>(null);
+  /** El último; igual al primero en una zona de un solo pasillo. */
+  readonly hasta = signal<number | null>(null);
+  readonly tramo = signal<TramoDeZona>('todo');
+  /** El pasillo bajo el cursor en el lienzo, para la vista previa antes del segundo clic. */
+  readonly sobre = signal<number | null>(null);
 
   private readonly _guardado = signal<Async<MapSaveResult>>(OCIOSO);
   readonly guardado = this._guardado.asReadonly();
@@ -165,16 +172,16 @@ export class ZonesStore {
         fija: this._enUso().has(z.IdZone),
         nombre: this.nombreDeZona(z.IdZone) ?? z.Name,
         anclas: par ? `${par[0].etiqueta} → ${par[1].etiqueta}` : 'dibujada a mano',
-        racks: racksDentro(m, z.Points).length
+        caras: carasDeLaZona(m, this.anclas(), z).length
       };
     });
   });
 
-  /** Las dos anclas elegidas, si están las dos. */
-  private readonly par = computed<[Ancla, Ancla] | null>(() => {
-    const a = this.anclas().find((x) => x.etiqueta === this.desde());
-    const b = this.anclas().find((x) => x.etiqueta === this.hasta());
-    return a && b ? [a, b] : null;
+  /** Las dos anclas que se guardan, sacadas de los pasillos y el tramo elegidos. */
+  readonly par = computed<[Ancla, Ancla] | null>(() => {
+    const d = this.desde();
+    const h = this.hasta();
+    return d !== null && h !== null ? anclasDe(this.anclas(), d, h, this.tramo()) : null;
   });
 
   /** El rectángulo que dibujan las dos anclas elegidas. */
@@ -184,33 +191,51 @@ export class ZonesStore {
   });
 
   /**
-   * Si las anclas elegidas no son un par que el robot sepa recorrer (.1–.I, .S–.3 o .1–.3). Con una
-   * sola elegida todavía no se sabe: no se avisa.
+   * Los pasillos elegidos no tienen las anclas de ese tramo en este plano (un pasillo sin tramo
+   * superior, por ejemplo): el robot no sabría recorrer la zona.
    */
-  readonly parInvalido = computed(() => {
-    const p = this.par();
-    return p !== null && !geocercaValida(p[0], p[1]);
+  readonly parInvalido = computed(
+    () => this.desde() !== null && this.hasta() !== null && this.par() === null
+  );
+
+  /**
+   * Los pasillos que ya tienen otra zona en el tramo elegido: el lienzo los enseña bloqueados.
+   * Una cara solo puede ser de una zona, y las caras de un pasillo son de la zona que lo tiene.
+   */
+  readonly ocupados = computed<Map<number, number>>(() => {
+    const m = this.mapaListo();
+    return m ? pasillosOcupados(m, this.anclas(), this.tramo(), this.zonaId()) : new Map();
   });
 
-  /** Qué se señala en el lienzo: lo que entraría con las anclas elegidas, o lo que ya tiene. */
+  /** Los números de esos pasillos, para el lienzo. */
+  readonly pasillosBloqueados = computed(() => [...this.ocupados().keys()]);
+
+  /** Qué se señala en el lienzo: lo que entraría con los pasillos elegidos, o lo que ya tiene. */
   readonly resaltadas = computed(() => {
     const m = this.mapaListo();
-    const p = this.puntos() ?? this.geocercaActual()?.Points ?? null;
-    return m && p ? carasDentro(m, p) : [];
+    if (!m) return [];
+    const d = this.desde();
+    // Con el primero elegido, el pasillo bajo el cursor enseña lo que entraría antes del segundo clic.
+    const h = this.hasta() ?? (d !== null ? (this.sobre() ?? d) : null);
+    if (d !== null && h !== null) return carasDelSpan(m, { desde: d, hasta: h, tramo: this.tramo() });
+    const actual = this.geocercaActual();
+    return actual ? carasDeLaZona(m, this.anclas(), actual) : [];
   });
 
-  readonly racksQueEntran = computed(() => {
-    const m = this.mapaListo();
-    const p = this.puntos();
-    return m && p ? racksDentro(m, p).length : 0;
-  });
+  /** Cuántas caras entrarían en la zona con lo elegido. */
+  readonly carasQueEntran = computed(() =>
+    this.desde() !== null && this.hasta() !== null ? this.resaltadas().length : 0
+  );
 
-  /** Las geocercas de otras zonas que la nueva pisaría. El backend no dejaría guardarla. */
+  /** Las zonas que ya tienen alguno de los pasillos elegidos en ese tramo. El backend no dejaría guardarla. */
   readonly pisa = computed(() => {
     const m = this.mapaListo();
-    const p = this.puntos();
-    const id = this.zonaId();
-    return m && p && id !== null ? conQuienSePisa(m, id, p).map((z) => this.nombreDeZona(z.IdZone) ?? z.Name) : [];
+    const d = this.desde();
+    const h = this.hasta();
+    if (!m || d === null || h === null) return [];
+    const [lo, hi] = [Math.min(d, h), Math.max(d, h)];
+    const ids = new Set([...this.ocupados()].filter(([n]) => n >= lo && n <= hi).map(([, id]) => id));
+    return [...ids].map((id) => this.nombreDeZona(id) ?? (m.Zones ?? []).find((z) => z.IdZone === id)?.Name ?? `Zona ${id}`);
   });
 
   readonly puedeGuardarGeocerca = computed(
@@ -218,10 +243,38 @@ export class ZonesStore {
       this.zonaId() !== null &&
       this.puntos() !== null &&
       !this.parInvalido() &&
-      this.racksQueEntran() > 0 &&
+      this.carasQueEntran() > 0 &&
       this.pisa().length === 0 &&
       this._guardado().status !== 'loading'
   );
+
+  /**
+   * Un clic en un pasillo del lienzo: el primero fija el inicio, el segundo el final (el mismo dos
+   * veces, una zona de un solo pasillo). Un tercer clic empieza de nuevo.
+   */
+  elegirPasillo(numero: number): void {
+    if (this.ocupados().has(numero)) return;
+    if (this.desde() === null || this.hasta() !== null) {
+      this.desde.set(numero);
+      this.hasta.set(null);
+    } else {
+      this.hasta.set(numero);
+    }
+    this._guardado.set(OCIOSO);
+  }
+
+  /** Cambia el tramo. Lo elegido se queda: se ve al momento qué caras entran en el otro tramo. */
+  elegirTramo(tramo: TramoDeZona): void {
+    this.tramo.set(tramo);
+    this._guardado.set(OCIOSO);
+  }
+
+  /** «Empezar de nuevo»: olvida los pasillos elegidos, no la zona. */
+  borrarPasillos(): void {
+    this.desde.set(null);
+    this.hasta.set(null);
+    this._guardado.set(OCIOSO);
+  }
 
   // --- carga ------------------------------------------------------------------------------------
 
@@ -455,21 +508,32 @@ export class ZonesStore {
     }
   }
 
-  /** Elige la zona y, si ya tiene geocerca hecha con anclas, las precarga para poder moverla. */
+  /**
+   * Elige la zona y, si ya tiene geocerca hecha con anclas, precarga sus pasillos y su tramo para
+   * poder moverla. Una dibujada a mano se abre vacía: se vuelve a situar por pasillos.
+   */
   elegirZona(idZone: number | null): void {
     this.zonaId.set(idZone);
     this._guardado.set(OCIOSO);
-    // Si ya tiene geocerca, se precargan sus anclas para moverla (también si está en uso).
     const actual = this.geocercaActual();
-    const par = actual ? anclasDeLaGeocerca(this.anclas(), actual) : null;
-    this.desde.set(par?.[0].etiqueta ?? null);
-    this.hasta.set(par?.[1].etiqueta ?? null);
+    const span = actual ? spanDeLaZona(this.anclas(), actual) : null;
+    this.desde.set(span?.desde ?? null);
+    this.hasta.set(span?.hasta ?? null);
+    this.tramo.set(span?.tramo ?? 'todo');
   }
+
+  /** Si la zona elegida tiene una geocerca dibujada a mano (no sale de dos anclas). */
+  readonly geocercaAMano = computed(() => {
+    const actual = this.geocercaActual();
+    return actual !== null && spanDeLaZona(this.anclas(), actual) === null;
+  });
 
   limpiarGeocerca(): void {
     this.zonaId.set(null);
     this.desde.set(null);
     this.hasta.set(null);
+    this.sobre.set(null);
+    this.tramo.set('todo');
     this._guardado.set(OCIOSO);
   }
 
@@ -482,9 +546,9 @@ export class ZonesStore {
     const mapa = this.mapaListo();
     const id = this.zonaId();
     const puntos = this.puntos();
-    // El robot rechazaría la orden con esta geocerca: mejor que no llegue a guardarse.
+    // Sin las anclas de ese tramo el robot no sabría recorrer la zona: mejor que no llegue a guardarse.
     if (this.parInvalido()) {
-      this._guardado.set({ status: 'error', message: GEOCERCA_INVALIDA, details: [] });
+      this._guardado.set({ status: 'error', message: TRAMO_SIN_ANCLAS, details: [] });
       return;
     }
     if (!this.puedeGuardarGeocerca() || !mapa || id === null || !puntos) return;

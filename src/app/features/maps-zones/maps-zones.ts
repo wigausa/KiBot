@@ -129,19 +129,10 @@ export class MapsZones implements OnInit {
     return p.status === 'ready' ? zonasPintadasDe(p.value) : [];
   });
 
-  /** Las caras de las estanterías cuyo centro cae dentro de la geocerca de la zona elegida. */
+  /** Las caras de la zona elegida: las que dan a sus pasillos (o, dibujada a mano, la regla vieja). */
   protected readonly caras = computed<readonly CaraResaltada[]>(() => {
-    const p = this.planoCargado();
     const id = this.zonaResaltada();
-    if (p.status !== 'ready' || id === null) return [];
-    const zona = (p.value.Zones ?? []).find((z) => z.IdZone === id);
-    if (!zona || zona.Points.length < 2) return [];
-    const xs = zona.Points.map((q) => q.X);
-    const ys = zona.Points.map((q) => q.Y);
-    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    return p.value.ShelvingUnits
-      .filter((r) => r.CenterX >= x0 && r.CenterX <= x1 && r.CenterY >= y0 && r.CenterY <= y1)
-      .flatMap((r) => r.Faces.map((f) => ({ rackId: r.RackId, side: f.Side })));
+    return id === null ? [] : (this.zonasPintadas().find((z) => z.idZone === id)?.caras ?? []);
   });
 
   // --- Duplicar ------------------------------------------------------------------------------

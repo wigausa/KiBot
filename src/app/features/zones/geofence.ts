@@ -11,10 +11,14 @@ import { codigoDeAncla, WarehouseMap, WarehouseMapZone } from '../warehouse-map/
  * ir a señalar con el dedo, así que no hay que medir nada. Cada pasillo tiene <c>.1</c>, <c>.I</c>,
  * <c>.S</c> y <c>.3</c> (2026-10-26); los planos anteriores, <c>.1</c>, <c>.2</c> y <c>.3</c>.</p>
  *
- * <p><b>Borde duro.</b> Entra el rack cuyo centro queda dentro del rectángulo, igual que en el
- * backend (<c>WarehouseGeometry.ZoneContains</c>). Con anclas de pasillo, eso es justo «los bloques
- * entre esos pasillos»: la fila pegada por fuera del pasillo del borde tiene el centro fuera y no
- * entra, aunque el robot la oiga al pasar.</p>
+ * <p><b>Zona por pasillo (2026-11-19).</b> Una cara de estantería es de la zona si da a uno de los
+ * pasillos de sus anclas y está en su tramo (<c>.1→.I</c> inferior, <c>.S→.3</c> superior,
+ * <c>.1→.3</c> los dos), igual que en el backend (<c>ZoneFaces</c>). Es lo que lee el robot: recorre
+ * cada pasillo y ve sus dos lados, así que entran también las caras de los bloques vecinos que dan a
+ * esos pasillos. Un pasillo solo puede estar en una zona por tramo.</p>
+ *
+ * <p><b>Regla vieja.</b> Una geocerca que no sale de dos anclas (dibujada a mano) sigue con el centro
+ * del rack dentro del rectángulo (<c>WarehouseGeometry.ZoneContains</c>).</p>
  *
  * <p>Todo aquí es puro: lo que se guarda y lo que se enseña salen de las mismas cuentas.</p>
  */
@@ -35,6 +39,9 @@ export type Puntos = readonly { X: number; Y: number }[];
 
 /** Lo que se le dice a quien elige un par de anclas que el robot no sabe recorrer. */
 export const GEOCERCA_INVALIDA = 'Una zona tiene que ir de .1 a .I, de .S a .3 o de .1 a .3';
+
+/** Lo que se dice si en esos pasillos no existe el tramo elegido (no tienen sus anclas). */
+export const TRAMO_SIN_ANCLAS = 'Esos pasillos no tienen las anclas de ese tramo en el plano: elige otro tramo';
 
 /** Los únicos pares que entiende el robot (órdenes de la nube v1), con el código ordenado. */
 const PARES_VALIDOS: ReadonlySet<string> = new Set(['1-I', '3-S', '1-3']);
@@ -130,4 +137,115 @@ export function anclasDeLaGeocerca(anclas: readonly Ancla[], zona: WarehouseMapZ
     }
   }
   return null;
+}
+
+// --- zonas por pasillo (2026-11-19) -------------------------------------------------------------
+
+/** El tramo de una zona: el de abajo, el de arriba o el pasillo completo. */
+export type TramoDeZona = 'inf' | 'sup' | 'todo';
+
+/** Lo que cubre una geocerca dicho como lo recorre el robot. */
+export interface SpanDeZona {
+  readonly desde: number;
+  readonly hasta: number;
+  readonly tramo: TramoDeZona;
+}
+
+/** Los códigos de ancla de cada tramo, el de abajo primero. */
+const CODIGOS_DEL_TRAMO: Record<TramoDeZona, readonly [string, string]> = {
+  inf: ['1', 'I'],
+  sup: ['S', '3'],
+  todo: ['1', '3']
+};
+
+/** Los tramos de las caras (`Tramo` de la cara) que cubre cada tramo de zona. */
+const TRAMOS_DE_CARA: Record<TramoDeZona, readonly string[]> = {
+  inf: ['INFERIOR'],
+  sup: ['SUPERIOR'],
+  todo: ['INFERIOR', 'SUPERIOR']
+};
+
+/** El tramo de un par de anclas, o nulo si el robot no lo sabe recorrer. */
+export function tramoDelPar(a: Pick<Ancla, 'codigo'>, b: Pick<Ancla, 'codigo'>): TramoDeZona | null {
+  const par = [a.codigo.toUpperCase(), b.codigo.toUpperCase()].sort().join('-');
+  return par === '1-I' ? 'inf' : par === '3-S' ? 'sup' : par === '1-3' ? 'todo' : null;
+}
+
+/** Los pasillos y el tramo de una geocerca guardada, o nulo si no sale de dos anclas. */
+export function spanDeLaZona(anclas: readonly Ancla[], zona: WarehouseMapZone): SpanDeZona | null {
+  const par = anclasDeLaGeocerca(anclas, zona);
+  const tramo = par ? tramoDelPar(par[0], par[1]) : null;
+  return par && tramo
+    ? { desde: Math.min(par[0].pasillo, par[1].pasillo), hasta: Math.max(par[0].pasillo, par[1].pasillo), tramo }
+    : null;
+}
+
+/** Las dos anclas que se guardan para unos pasillos y un tramo, o nulo si al plano le falta alguna. */
+export function anclasDe(
+  anclas: readonly Ancla[],
+  desde: number,
+  hasta: number,
+  tramo: TramoDeZona
+): [Ancla, Ancla] | null {
+  const [abajo, arriba] = CODIGOS_DEL_TRAMO[tramo];
+  const a = anclas.find((x) => x.pasillo === Math.min(desde, hasta) && x.codigo.toUpperCase() === abajo);
+  const b = anclas.find((x) => x.pasillo === Math.max(desde, hasta) && x.codigo.toUpperCase() === arriba);
+  return a && b ? [a, b] : null;
+}
+
+/** El número de cada pasillo por su id. */
+function numerosDePasillo(mapa: WarehouseMap): Map<string, number> {
+  return new Map(
+    mapa.Aisles.filter((a) => a.Number !== null).map((a) => [a.AisleId, a.Number as number] as const)
+  );
+}
+
+/** Las caras que dan a esos pasillos en ese tramo. */
+export function carasDelSpan(mapa: WarehouseMap, span: SpanDeZona): CaraResaltada[] {
+  const numeros = numerosDePasillo(mapa);
+  const tramos = TRAMOS_DE_CARA[span.tramo];
+  const [lo, hi] = [Math.min(span.desde, span.hasta), Math.max(span.desde, span.hasta)];
+  return mapa.ShelvingUnits.flatMap((u) =>
+    u.Faces.filter((f) => {
+      const n = f.AisleId ? numeros.get(f.AisleId) : undefined;
+      return n !== undefined && n >= lo && n <= hi && f.Tramo !== null && tramos.includes(f.Tramo.toUpperCase());
+    }).map((f) => ({ rackId: u.RackId, side: f.Side }))
+  );
+}
+
+/**
+ * Las caras de una zona guardada: por pasillo si su geocerca sale de dos anclas, y si no (dibujada a
+ * mano) las de los racks con el centro dentro, la regla vieja.
+ */
+export function carasDeLaZona(mapa: WarehouseMap, anclas: readonly Ancla[], zona: WarehouseMapZone): CaraResaltada[] {
+  const span = spanDeLaZona(anclas, zona);
+  return span ? carasDelSpan(mapa, span) : carasDentro(mapa, zona.Points);
+}
+
+/**
+ * Los pasillos que ya tienen otra zona en ese tramo, con el id de esa zona. Una zona nueva no puede
+ * tomarlos: las caras que dan a ellos serían de las dos. Sirve igual para zonas dibujadas a mano,
+ * porque se mira por sus caras.
+ */
+export function pasillosOcupados(
+  mapa: WarehouseMap,
+  anclas: readonly Ancla[],
+  tramo: TramoDeZona,
+  exceptoId: number | null
+): Map<number, number> {
+  const numeros = numerosDePasillo(mapa);
+  const tramos = TRAMOS_DE_CARA[tramo];
+  const caras = new Map(mapa.ShelvingUnits.flatMap((u) => u.Faces.map((f) => [`${u.RackId}|${f.Side}`, f] as const)));
+  const ocupados = new Map<number, number>();
+  for (const zona of mapa.Zones ?? []) {
+    if (zona.IdZone === exceptoId || zona.Points.length < 2) continue;
+    for (const c of carasDeLaZona(mapa, anclas, zona)) {
+      const f = caras.get(`${c.rackId}|${c.side}`);
+      const n = f?.AisleId ? numeros.get(f.AisleId) : undefined;
+      if (n !== undefined && f?.Tramo && tramos.includes(f.Tramo.toUpperCase()) && !ocupados.has(n)) {
+        ocupados.set(n, zona.IdZone);
+      }
+    }
+  }
+  return ocupados;
 }

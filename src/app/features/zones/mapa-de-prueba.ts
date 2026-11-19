@@ -1,7 +1,17 @@
 import { WarehouseMap, WarehouseShelvingUnit } from '../warehouse-map/warehouse-map.models';
 
-/** Un estante con sus dos caras, centrado donde se diga. */
-function rack(id: string, x: number, y: number): WarehouseShelvingUnit {
+/**
+ * Un estante con sus dos caras, centrado donde se diga. La izquierda da al pasillo de su izquierda
+ * (el de número menor, lado A) y la derecha al de su derecha (lado B), como en el expansor.
+ */
+function rack(
+  id: string,
+  x: number,
+  y: number,
+  izquierda: string | null,
+  derecha: string | null,
+  tramo: 'INFERIOR' | 'SUPERIOR' = 'INFERIOR'
+): WarehouseShelvingUnit {
   return {
     RackId: id,
     Name: id,
@@ -11,8 +21,8 @@ function rack(id: string, x: number, y: number): WarehouseShelvingUnit {
     CenterX: x,
     CenterY: y,
     Faces: [
-      { Side: 'left', X: x - 0.98, Y: y, AisleId: null, GridSide: 'B', Tramo: 'INFERIOR', Segment: 1 },
-      { Side: 'right', X: x + 0.98, Y: y, AisleId: null, GridSide: 'A', Tramo: 'INFERIOR', Segment: 1 }
+      { Side: 'left', X: x - 0.98, Y: y, AisleId: izquierda, GridSide: 'A', Tramo: tramo, Segment: 1 },
+      { Side: 'right', X: x + 0.98, Y: y, AisleId: derecha, GridSide: 'B', Tramo: tramo, Segment: 1 }
     ]
   };
 }
@@ -52,10 +62,10 @@ export function mapaDePrueba(zonas: WarehouseMap['Zones'] = []): WarehouseMap {
     Inventory: { X: -2, Y: 0, Width: 12, Depth: 18.5 },
     Aisles: [pasillo(2, 3.56), pasillo(1, 0), pasillo(3, 7.12)],
     ShelvingUnits: [
-      rack('P1-P2-inf', 1.78, 0.635),
-      rack('P2-P3-inf', 5.34, 0.635),
-      rack('P1-P2-sup', 1.78, 17.0),
-      rack('fuera-P1', -1.78, 0.635)
+      rack('P1-P2-inf', 1.78, 0.635, 'P1', 'P2'),
+      rack('P2-P3-inf', 5.34, 0.635, 'P2', 'P3'),
+      rack('P1-P2-sup', 1.78, 17.0, 'P1', 'P2', 'SUPERIOR'),
+      rack('fuera-P1', -1.78, 0.635, null, 'P1')
     ],
     Walls: [],
     ResolvedWith: { ShelvingWidth: 1.96, ShelvingSlotSpacing: 1.27, FaceOffset: 0.98, GridSize: 1 },
