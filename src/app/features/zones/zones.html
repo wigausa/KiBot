@@ -238,7 +238,7 @@
           <p class="aviso">
             Una zona son <strong>unos pasillos en un tramo</strong>: el inferior, el superior o el pasillo completo. Entran
             las dos caras de cada pasillo, también las de las estanterías vecinas que dan a él, porque el robot las lee al
-            pasar. Un pasillo solo puede estar en una zona por tramo.
+            pasar; en los bordes puedes dejar fuera la cara del bloque vecino. Una cara solo puede estar en una zona.
           </p>
 
           <div class="fila">
@@ -286,7 +286,7 @@
                       <li class="lista__fila" [class.lista__fila--elegida]="store.zonaId() === g.idZone">
                         <span class="muestra" [class]="'muestra muestra--c' + (g.color ?? 0)" aria-hidden="true"></span>
                         <span class="lista__nombre">{{ g.nombre }}</span>
-                        <span class="dato">{{ g.anclas }} · {{ g.caras }} caras</span>
+                        <span class="dato">{{ g.anclas }}{{ g.bordes ? ' · ' + g.bordes : '' }} · {{ g.caras }} caras</span>
                         @if (g.fija) {
                           <span class="insignia insignia--info" title="Ya la usó un inventario">En uso</span>
                         }
@@ -379,23 +379,49 @@
                       } @else {
                         <p class="dato">
                           En el plano, <strong>pulsa el primer pasillo y luego el último</strong> (el mismo dos veces para una
-                          zona de un solo pasillo). Los grises ya son de otra zona en este tramo.
+                          zona de un solo pasillo). Los grises ya tienen sus dos lados en otra zona en este tramo.
                         </p>
                       }
                     </div>
+
+                    <!-- Los bordes: la cara del bloque vecino en cada extremo, que puede ser de otra organización. -->
+                    @if (store.bordes(); as b) {
+                      <fieldset class="bordes">
+                        <legend class="campo__etiqueta">Bordes</legend>
+                        <label class="bordes__opcion">
+                          <input
+                            type="checkbox"
+                            [checked]="store.incluirPrimero()"
+                            (change)="store.incluirBorde('primero', $any($event.target).checked)"
+                          />
+                          Incluir el lado B del {{ b.primero.pasillo }} (bloque {{ b.primero.bloque }})
+                        </label>
+                        <label class="bordes__opcion">
+                          <input
+                            type="checkbox"
+                            [checked]="store.incluirUltimo()"
+                            (change)="store.incluirBorde('ultimo', $any($event.target).checked)"
+                          />
+                          Incluir el lado A del {{ b.ultimo.pasillo }} (bloque {{ b.ultimo.bloque }})
+                        </label>
+                        <p class="dato">Lo que el robot lea en un lado no incluido no aparece en ningún sitio.</p>
+                      </fieldset>
+                    }
 
                     @if (store.hasta() !== null) {
                       @if (store.parInvalido()) {
                         <p class="aviso aviso--alerta">{{ tramoSinAnclas }}.</p>
                       } @else if (store.carasQueEntran() === 0) {
-                        <p class="aviso aviso--alerta">En esos pasillos no hay estanterías en este tramo.</p>
+                        <p class="aviso aviso--alerta">
+                          No queda ninguna cara: incluye al menos un lado, o elige pasillos con estanterías en este tramo.
+                        </p>
                       } @else {
                         <p class="dato">Entran {{ store.carasQueEntran() }} caras (resaltadas en el plano).</p>
                       }
                       @if (store.pisa().length > 0) {
                         <p class="aviso aviso--alerta">
-                          Esos pasillos ya están en {{ store.pisa().join(', ') }} en este tramo. Un pasillo solo puede estar
-                          en una zona por tramo.
+                          Algunas de esas caras ya son de {{ store.pisa().join(', ') }}. Una cara solo puede estar en una
+                          zona: deja fuera ese borde o elige otros pasillos.
                         </p>
                       }
                     } @else if (store.desde() === null && store.geocercaActual() !== null) {

@@ -111,7 +111,14 @@ describe('ZonesStore', () => {
     expect(enviado.Doors).toEqual([{ DoorId: 'D1' }]);
     expect(enviado.Zones).toEqual([
       { IdZone: 20, Name: 'Sala', Shape: 'rect', Points: [{ X: 3.56, Y: 10.25 }, { X: 7.12, Y: 18.5 }] },
-      { IdZone: 10, Name: 'Cocina', Shape: 'rect', Points: [{ X: 0, Y: 0 }, { X: 7.12, Y: 8.25 }] }
+      {
+        IdZone: 10,
+        Name: 'Cocina',
+        Shape: 'rect',
+        Points: [{ X: 0, Y: 0 }, { X: 7.12, Y: 8.25 }],
+        ExcludeFirstEdge: false,
+        ExcludeLastEdge: false
+      }
     ]);
     expect(store.guardado().status).toBe('ready');
   });
@@ -238,5 +245,71 @@ describe('ZonesStore', () => {
     const g = store.guardado();
     expect(g.status).toBe('error');
     if (g.status === 'error') expect(g.message).toContain('no tienen las anclas de ese tramo');
+  });
+  it('los bordes vienen incluidos; quitarlos baja las caras y se guarda en la zona', async () => {
+    await store.elegirPlano('map-1');
+    store.elegirZona(10);
+    store.elegirTramo('inf');
+    store.elegirPasillo(1);
+    store.elegirPasillo(2);
+
+    expect(store.incluirPrimero()).toBeTrue();
+    expect(store.incluirUltimo()).toBeTrue();
+    expect(store.bordes()).toEqual({
+      primero: { pasillo: 1, lado: 'B', bloque: '0-1' },
+      ultimo: { pasillo: 2, lado: 'A', bloque: '2-3' }
+    });
+    expect(store.carasQueEntran()).toBe(4);
+
+    store.incluirBorde('primero', false);
+    expect(store.carasQueEntran()).toBe(3);
+
+    await store.guardarGeocerca();
+    const zona = api.guardados[0].Zones!.find((z) => z.IdZone === 10)!;
+    expect(zona.ExcludeFirstEdge).toBeTrue();
+    expect(zona.ExcludeLastEdge).toBeFalse();
+  });
+
+  it('el lápiz precarga los bordes de la zona', async () => {
+    api.mapa.Zones = [
+      { IdZone: 10, Name: 'Cocina', Shape: 'rect', Points: [{ X: 0, Y: 0 }, { X: 3.56, Y: 8.25 }], ExcludeLastEdge: true }
+    ];
+    await store.elegirPlano('map-1');
+
+    store.elegirZona(10);
+
+    expect(store.incluirPrimero()).toBeTrue();
+    expect(store.incluirUltimo()).toBeFalse();
+    expect(store.geocercasDelPlano()[0].bordes).toBe('sin el lado A del 2');
+  });
+
+  it('un choque en una cara de borde se evita dejándola fuera', async () => {
+    // Sala: solo el lado B del 2 (el bloque 1-2), abajo.
+    api.mapa.Zones = [
+      { IdZone: 20, Name: 'Sala', Shape: 'rect', Points: [{ X: 3.56, Y: 0 }, { X: 3.56, Y: 8.25 }], ExcludeLastEdge: true }
+    ];
+    await store.elegirPlano('map-1');
+    store.elegirZona(10);
+    store.elegirTramo('inf');
+    store.elegirPasillo(2);
+    store.elegirPasillo(3);
+
+    expect(store.pisa()).toEqual(['Sala']);
+    store.incluirBorde('primero', false);
+    expect(store.pisa()).toEqual([]);
+    expect(store.puedeGuardarGeocerca()).toBeTrue();
+  });
+
+  it('un solo pasillo sin ninguno de sus lados no se puede guardar', async () => {
+    await store.elegirPlano('map-1');
+    store.elegirZona(10);
+    store.elegirTramo('inf');
+    store.elegirPasillo(2);
+    store.elegirPasillo(2);
+    store.incluirBorde('primero', false);
+    store.incluirBorde('ultimo', false);
+
+    expect(store.carasQueEntran()).toBe(0);
+    expect(store.puedeGuardarGeocerca()).toBeFalse();
   });
 });
