@@ -149,6 +149,19 @@ export interface SpanDeZona {
   readonly desde: number;
   readonly hasta: number;
   readonly tramo: TramoDeZona;
+  /** Sin el lado B del primer pasillo (la cara del bloque de antes). */
+  readonly sinPrimero?: boolean;
+  /** Sin el lado A del último pasillo (la cara del bloque de después). */
+  readonly sinUltimo?: boolean;
+}
+
+/**
+ * Si es una cara de borde que la zona deja fuera (2026-11-23). Desde el pasillo N, el lado A da al N+1
+ * y el B al N-1: el borde de antes es el B del primero y el de después, el A del último.
+ */
+export function esBordeExcluido(span: SpanDeZona, pasillo: number, lado: string | null): boolean {
+  const [lo, hi] = [Math.min(span.desde, span.hasta), Math.max(span.desde, span.hasta)];
+  return (!!span.sinPrimero && pasillo === lo && lado === 'B') || (!!span.sinUltimo && pasillo === hi && lado === 'A');
 }
 
 /** Los códigos de ancla de cada tramo, el de abajo primero. */
@@ -176,7 +189,13 @@ export function spanDeLaZona(anclas: readonly Ancla[], zona: WarehouseMapZone): 
   const par = anclasDeLaGeocerca(anclas, zona);
   const tramo = par ? tramoDelPar(par[0], par[1]) : null;
   return par && tramo
-    ? { desde: Math.min(par[0].pasillo, par[1].pasillo), hasta: Math.max(par[0].pasillo, par[1].pasillo), tramo }
+    ? {
+        desde: Math.min(par[0].pasillo, par[1].pasillo),
+        hasta: Math.max(par[0].pasillo, par[1].pasillo),
+        tramo,
+        sinPrimero: !!zona.ExcludeFirstEdge,
+        sinUltimo: !!zona.ExcludeLastEdge
+      }
     : null;
 }
 
@@ -200,7 +219,7 @@ function numerosDePasillo(mapa: WarehouseMap): Map<string, number> {
   );
 }
 
-/** Las caras que dan a esos pasillos en ese tramo. */
+/** Las caras que dan a esos pasillos en ese tramo, sin los bordes que la zona deja fuera. */
 export function carasDelSpan(mapa: WarehouseMap, span: SpanDeZona): CaraResaltada[] {
   const numeros = numerosDePasillo(mapa);
   const tramos = TRAMOS_DE_CARA[span.tramo];
@@ -208,7 +227,14 @@ export function carasDelSpan(mapa: WarehouseMap, span: SpanDeZona): CaraResaltad
   return mapa.ShelvingUnits.flatMap((u) =>
     u.Faces.filter((f) => {
       const n = f.AisleId ? numeros.get(f.AisleId) : undefined;
-      return n !== undefined && n >= lo && n <= hi && f.Tramo !== null && tramos.includes(f.Tramo.toUpperCase());
+      return (
+        n !== undefined &&
+        n >= lo &&
+        n <= hi &&
+        f.Tramo !== null &&
+        tramos.includes(f.Tramo.toUpperCase()) &&
+        !esBordeExcluido(span, n, f.GridSide)
+      );
     }).map((f) => ({ rackId: u.RackId, side: f.Side }))
   );
 }
@@ -223,29 +249,41 @@ export function carasDeLaZona(mapa: WarehouseMap, anclas: readonly Ancla[], zona
 }
 
 /**
- * Los pasillos que ya tienen otra zona en ese tramo, con el id de esa zona. Una zona nueva no puede
- * tomarlos: las caras que dan a ellos serían de las dos. Sirve igual para zonas dibujadas a mano,
- * porque se mira por sus caras.
+ * Las caras que ya son de otra zona, con su id (2026-11-23: por cara; antes, por pasillo). Una zona
+ * nueva no puede tomarlas: serían de las dos. Sirve igual para zonas dibujadas a mano, porque se mira
+ * por sus caras. Clave: `rackId|side`.
  */
-export function pasillosOcupados(
-  mapa: WarehouseMap,
-  anclas: readonly Ancla[],
-  tramo: TramoDeZona,
-  exceptoId: number | null
-): Map<number, number> {
-  const numeros = numerosDePasillo(mapa);
-  const tramos = TRAMOS_DE_CARA[tramo];
-  const caras = new Map(mapa.ShelvingUnits.flatMap((u) => u.Faces.map((f) => [`${u.RackId}|${f.Side}`, f] as const)));
-  const ocupados = new Map<number, number>();
+export function carasOcupadas(mapa: WarehouseMap, anclas: readonly Ancla[], exceptoId: number | null): Map<string, number> {
+  const ocupadas = new Map<string, number>();
   for (const zona of mapa.Zones ?? []) {
     if (zona.IdZone === exceptoId || zona.Points.length < 2) continue;
     for (const c of carasDeLaZona(mapa, anclas, zona)) {
-      const f = caras.get(`${c.rackId}|${c.side}`);
-      const n = f?.AisleId ? numeros.get(f.AisleId) : undefined;
-      if (n !== undefined && f?.Tramo && tramos.includes(f.Tramo.toUpperCase()) && !ocupados.has(n)) {
-        ocupados.set(n, zona.IdZone);
-      }
+      const k = `${c.rackId}|${c.side}`;
+      if (!ocupadas.has(k)) ocupadas.set(k, zona.IdZone);
     }
   }
-  return ocupados;
+  return ocupadas;
+}
+
+/**
+ * Los pasillos que no se pueden elegir en ese tramo: los que ya tienen <b>sus dos lados</b> de otra
+ * zona. Con un solo lado ocupado se puede elegir, dejando fuera ese borde.
+ */
+export function pasillosBloqueados(
+  mapa: WarehouseMap,
+  ocupadas: ReadonlyMap<string, number>,
+  tramo: TramoDeZona
+): number[] {
+  const numeros = numerosDePasillo(mapa);
+  const tramos = TRAMOS_DE_CARA[tramo];
+  const libres = new Map<number, boolean>();
+  for (const u of mapa.ShelvingUnits) {
+    for (const f of u.Faces) {
+      const n = f.AisleId ? numeros.get(f.AisleId) : undefined;
+      if (n === undefined || f.Tramo === null || !tramos.includes(f.Tramo.toUpperCase())) continue;
+      const libre = !ocupadas.has(`${u.RackId}|${f.Side}`);
+      libres.set(n, (libres.get(n) ?? false) || libre);
+    }
+  }
+  return [...libres].filter(([, libre]) => !libre).map(([n]) => n);
 }

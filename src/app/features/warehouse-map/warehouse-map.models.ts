@@ -203,6 +203,13 @@ export interface WarehouseMapZone {
   /** `rect`: dos esquinas opuestas en `Points`. */
   Shape: string;
   Points: { X: number; Y: number }[];
+  /**
+   * Sin el lado B del primer pasillo (la cara del bloque vecino de ese borde), que puede ser de otra
+   * organización (2026-11-23). Sus lecturas no aparecen en ningún sitio.
+   */
+  ExcludeFirstEdge?: boolean;
+  /** Sin el lado A del último pasillo. */
+  ExcludeLastEdge?: boolean;
 }
 
 /** Un muro ya resuelto: centro, largo y ángulo. 0 grados corre sobre X y 90 sobre Y. */

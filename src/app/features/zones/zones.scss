@@ -192,6 +192,30 @@
   color: var(--kibot-on-accent);
 }
 
+// Los bordes de la zona: dos casillas (2026-11-23).
+.bordes {
+  display: grid;
+  gap: var(--kibot-spacing-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.bordes__opcion {
+  display: flex;
+  align-items: center;
+  gap: var(--kibot-spacing-2);
+  font-size: var(--kibot-font-size-body);
+  color: var(--kibot-fg);
+  cursor: pointer;
+
+  input {
+    accent-color: var(--kibot-accent);
+    width: 1rem;
+    height: 1rem;
+  }
+}
+
 // Los pasillos elegidos en el plano, en grande, y cómo volver a empezar.
 .eleccion {
   display: flex;

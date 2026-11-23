@@ -9,7 +9,8 @@ import {
   conQuienSePisa,
   geocercaEntre,
   geocercaValida,
-  pasillosOcupados,
+  carasOcupadas,
+  pasillosBloqueados,
   racksDentro,
   sePisan,
   spanDeLaZona,
@@ -177,20 +178,55 @@ describe('zonas por pasillo (2026-11-19)', () => {
     const porAnclas = { IdZone: 10, Name: 'A', Shape: 'rect', Points: [...geocercaEntre(anclas[0], anclas[5])] }; // P1.1 → P2.I
     const aMano = { IdZone: 20, Name: 'B', Shape: 'rect', Points: [{ X: 0.5, Y: 0 }, { X: 3, Y: 4 }] };
 
-    expect(spanDeLaZona(anclas, porAnclas)).toEqual({ desde: 1, hasta: 2, tramo: 'inf' });
+    expect(spanDeLaZona(anclas, porAnclas)).toEqual({ desde: 1, hasta: 2, tramo: 'inf', sinPrimero: false, sinUltimo: false });
     expect(caras(carasDeLaZona(mapa(), anclas, porAnclas)).length).toBe(4);
     expect(spanDeLaZona(anclas, aMano)).toBeNull();
     expect(caras(carasDeLaZona(mapa(), anclas, aMano))).toEqual(['P1-P2-inf:left', 'P1-P2-inf:right']);
   });
 
-  it('los pasillos de otra zona en ese tramo quedan ocupados; en el otro tramo, libres', () => {
+  it('los pasillos con sus dos lados de otra zona quedan bloqueados; en el otro tramo, libres', () => {
     const anclas = anclasDelMapa(mapa());
     const m = mapa([{ IdZone: 20, Name: 'Sala', Shape: 'rect', Points: [...geocercaEntre(anclas[4], anclas[9])] }]); // P2.1 → P3.I
+    const ocupadas = carasOcupadas(m, anclas, 10);
 
-    expect([...pasillosOcupados(m, anclas, 'inf', 10).keys()].sort()).toEqual([2, 3]);
-    expect(pasillosOcupados(m, anclas, 'inf', 10).get(2)).toBe(20);
-    expect(pasillosOcupados(m, anclas, 'sup', 10).size).toBe(0);
+    expect(ocupadas.get('P1-P2-inf|right')).toBe(20);
+    expect(pasillosBloqueados(m, ocupadas, 'inf').sort()).toEqual([2, 3]);
+    expect(pasillosBloqueados(m, ocupadas, 'sup')).toEqual([]);
     // La propia zona no se bloquea a sí misma al editarla.
-    expect(pasillosOcupados(m, anclas, 'inf', 20).size).toBe(0);
+    expect(carasOcupadas(m, anclas, 20).size).toBe(0);
+  });
+
+  it('una zona puede dejar fuera sus bordes: el lado B del primero y el A del último', () => {
+    // Pasillos 1 a 2, abajo: las caras que dan al 1 y al 2.
+    const todo = caras(carasDelSpan(mapa(), { desde: 1, hasta: 2, tramo: 'inf' }));
+    const sinPrimero = caras(carasDelSpan(mapa(), { desde: 1, hasta: 2, tramo: 'inf', sinPrimero: true }));
+    const sinUltimo = caras(carasDelSpan(mapa(), { desde: 1, hasta: 2, tramo: 'inf', sinUltimo: true }));
+
+    expect(todo.length).toBe(4);
+    // El lado B del 1 es la cara del estante de fuera (bloque 0-1).
+    expect(sinPrimero).toEqual(['P1-P2-inf:left', 'P1-P2-inf:right', 'P2-P3-inf:left']);
+    // El lado A del 2 es la cara del bloque 2-3 que da al 2.
+    expect(sinUltimo).toEqual(['P1-P2-inf:left', 'P1-P2-inf:right', 'fuera-P1:right']);
+  });
+
+  it('en un solo pasillo los dos lados son borde', () => {
+    expect(caras(carasDelSpan(mapa(), { desde: 2, hasta: 2, tramo: 'inf', sinPrimero: true }))).toEqual([
+      'P2-P3-inf:left'
+    ]);
+    expect(caras(carasDelSpan(mapa(), { desde: 2, hasta: 2, tramo: 'inf', sinPrimero: true, sinUltimo: true }))).toEqual(
+      []
+    );
+  });
+
+  it('una cara de borde ocupada por otra zona no bloquea el pasillo', () => {
+    const anclas = anclasDelMapa(mapa());
+    // Otra zona con solo el lado B del 2 (el bloque 1-2): el 2 sigue elegible por su lado A.
+    const m = mapa([
+      { IdZone: 20, Name: 'Sala', Shape: 'rect', Points: [...geocercaEntre(anclas[4], anclas[5])], ExcludeLastEdge: true }
+    ]);
+    const ocupadas = carasOcupadas(m, anclas, 10);
+
+    expect([...ocupadas.keys()]).toEqual(['P1-P2-inf|right']);
+    expect(pasillosBloqueados(m, ocupadas, 'inf')).toEqual([]);
   });
 });

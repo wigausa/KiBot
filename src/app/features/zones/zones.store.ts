@@ -12,8 +12,10 @@ import {
   anclasDelMapa,
   carasDeLaZona,
   carasDelSpan,
+  carasOcupadas,
   geocercaEntre,
-  pasillosOcupados,
+  pasillosBloqueados as bloqueadosDe,
+  SpanDeZona,
   spanDeLaZona,
   TRAMO_SIN_ANCLAS,
   TramoDeZona
@@ -111,6 +113,12 @@ export class ZonesStore {
   readonly tramo = signal<TramoDeZona>('todo');
   /** El pasillo bajo el cursor en el lienzo, para la vista previa antes del segundo clic. */
   readonly sobre = signal<number | null>(null);
+  /**
+   * Si entra la cara de borde del primer pasillo (su lado B, la del bloque de antes) y la del último
+   * (su lado A, la del bloque de después). Por defecto sí (2026-11-23).
+   */
+  readonly incluirPrimero = signal(true);
+  readonly incluirUltimo = signal(true);
 
   private readonly _guardado = signal<Async<MapSaveResult>>(OCIOSO);
   readonly guardado = this._guardado.asReadonly();
@@ -172,6 +180,7 @@ export class ZonesStore {
         fija: this._enUso().has(z.IdZone),
         nombre: this.nombreDeZona(z.IdZone) ?? z.Name,
         anclas: par ? `${par[0].etiqueta} → ${par[1].etiqueta}` : 'dibujada a mano',
+        bordes: textoDeBordes(spanDeLaZona(this.anclas(), z)),
         caras: carasDeLaZona(m, this.anclas(), z).length
       };
     });
@@ -199,25 +208,50 @@ export class ZonesStore {
   );
 
   /**
-   * Los pasillos que ya tienen otra zona en el tramo elegido: el lienzo los enseña bloqueados.
-   * Una cara solo puede ser de una zona, y las caras de un pasillo son de la zona que lo tiene.
+   * Las caras que ya son de otra zona (2026-11-23: por cara). Una cara solo puede ser de una zona.
    */
-  readonly ocupados = computed<Map<number, number>>(() => {
+  readonly ocupadas = computed<Map<string, number>>(() => {
     const m = this.mapaListo();
-    return m ? pasillosOcupados(m, this.anclas(), this.tramo(), this.zonaId()) : new Map();
+    return m ? carasOcupadas(m, this.anclas(), this.zonaId()) : new Map();
   });
 
-  /** Los números de esos pasillos, para el lienzo. */
-  readonly pasillosBloqueados = computed(() => [...this.ocupados().keys()]);
+  /** Los pasillos con sus dos lados de otra zona en el tramo elegido: el lienzo los enseña bloqueados. */
+  readonly pasillosBloqueados = computed(() => {
+    const m = this.mapaListo();
+    return m ? bloqueadosDe(m, this.ocupadas(), this.tramo()) : [];
+  });
+
+  /** Lo elegido, con el último pasillo provisional (el que está bajo el cursor) mientras falta. */
+  private readonly spanElegido = computed<SpanDeZona | null>(() => {
+    const d = this.desde();
+    // Con el primero elegido, el pasillo bajo el cursor enseña lo que entraría antes del segundo clic.
+    const h = this.hasta() ?? (d !== null ? (this.sobre() ?? d) : null);
+    return d !== null && h !== null
+      ? { desde: d, hasta: h, tramo: this.tramo(), sinPrimero: !this.incluirPrimero(), sinUltimo: !this.incluirUltimo() }
+      : null;
+  });
+
+  /**
+   * Los dos bordes de lo elegido, para las casillas: el lado B del primer pasillo (bloque de antes) y
+   * el lado A del último (bloque de después). En un solo pasillo son sus dos lados.
+   */
+  readonly bordes = computed(() => {
+    const d = this.desde();
+    const h = this.hasta();
+    if (d === null || h === null) return null;
+    const [lo, hi] = [Math.min(d, h), Math.max(d, h)];
+    return {
+      primero: { pasillo: lo, lado: 'B', bloque: `${lo - 1}-${lo}` },
+      ultimo: { pasillo: hi, lado: 'A', bloque: `${hi}-${hi + 1}` }
+    };
+  });
 
   /** Qué se señala en el lienzo: lo que entraría con los pasillos elegidos, o lo que ya tiene. */
   readonly resaltadas = computed(() => {
     const m = this.mapaListo();
     if (!m) return [];
-    const d = this.desde();
-    // Con el primero elegido, el pasillo bajo el cursor enseña lo que entraría antes del segundo clic.
-    const h = this.hasta() ?? (d !== null ? (this.sobre() ?? d) : null);
-    if (d !== null && h !== null) return carasDelSpan(m, { desde: d, hasta: h, tramo: this.tramo() });
+    const span = this.spanElegido();
+    if (span) return carasDelSpan(m, span);
     const actual = this.geocercaActual();
     return actual ? carasDeLaZona(m, this.anclas(), actual) : [];
   });
@@ -227,14 +261,16 @@ export class ZonesStore {
     this.desde() !== null && this.hasta() !== null ? this.resaltadas().length : 0
   );
 
-  /** Las zonas que ya tienen alguno de los pasillos elegidos en ese tramo. El backend no dejaría guardarla. */
+  /** Las zonas que ya tienen alguna de las caras elegidas. El backend no dejaría guardarla. */
   readonly pisa = computed(() => {
     const m = this.mapaListo();
-    const d = this.desde();
-    const h = this.hasta();
-    if (!m || d === null || h === null) return [];
-    const [lo, hi] = [Math.min(d, h), Math.max(d, h)];
-    const ids = new Set([...this.ocupados()].filter(([n]) => n >= lo && n <= hi).map(([, id]) => id));
+    if (!m || this.desde() === null || this.hasta() === null) return [];
+    const ocupadas = this.ocupadas();
+    const ids = new Set(
+      this.resaltadas()
+        .map((c) => ocupadas.get(`${c.rackId}|${c.side}`))
+        .filter((id): id is number => id !== undefined)
+    );
     return [...ids].map((id) => this.nombreDeZona(id) ?? (m.Zones ?? []).find((z) => z.IdZone === id)?.Name ?? `Zona ${id}`);
   });
 
@@ -253,7 +289,7 @@ export class ZonesStore {
    * veces, una zona de un solo pasillo). Un tercer clic empieza de nuevo.
    */
   elegirPasillo(numero: number): void {
-    if (this.ocupados().has(numero)) return;
+    if (this.pasillosBloqueados().includes(numero)) return;
     if (this.desde() === null || this.hasta() !== null) {
       this.desde.set(numero);
       this.hasta.set(null);
@@ -269,10 +305,18 @@ export class ZonesStore {
     this._guardado.set(OCIOSO);
   }
 
-  /** «Empezar de nuevo»: olvida los pasillos elegidos, no la zona. */
+  /** «Empezar de nuevo»: olvida los pasillos elegidos y sus bordes, no la zona. */
   borrarPasillos(): void {
     this.desde.set(null);
     this.hasta.set(null);
+    this.incluirPrimero.set(true);
+    this.incluirUltimo.set(true);
+    this._guardado.set(OCIOSO);
+  }
+
+  /** Mete o deja fuera la cara de un borde. */
+  incluirBorde(cual: 'primero' | 'ultimo', incluir: boolean): void {
+    (cual === 'primero' ? this.incluirPrimero : this.incluirUltimo).set(incluir);
     this._guardado.set(OCIOSO);
   }
 
@@ -520,6 +564,8 @@ export class ZonesStore {
     this.desde.set(span?.desde ?? null);
     this.hasta.set(span?.hasta ?? null);
     this.tramo.set(span?.tramo ?? 'todo');
+    this.incluirPrimero.set(!span?.sinPrimero);
+    this.incluirUltimo.set(!span?.sinUltimo);
   }
 
   /** Si la zona elegida tiene una geocerca dibujada a mano (no sale de dos anclas). */
@@ -534,6 +580,8 @@ export class ZonesStore {
     this.hasta.set(null);
     this.sobre.set(null);
     this.tramo.set('todo');
+    this.incluirPrimero.set(true);
+    this.incluirUltimo.set(true);
     this._guardado.set(OCIOSO);
   }
 
@@ -557,7 +605,9 @@ export class ZonesStore {
       IdZone: id,
       Name: this.nombreDeZona(id) ?? `Zona ${id}`,
       Shape: 'rect',
-      Points: puntos.map((p) => ({ X: p.X, Y: p.Y }))
+      Points: puntos.map((p) => ({ X: p.X, Y: p.Y })),
+      ExcludeFirstEdge: !this.incluirPrimero(),
+      ExcludeLastEdge: !this.incluirUltimo()
     };
     const zonas = (mapa.Zones ?? []).filter((z) => z.IdZone !== id);
 
@@ -577,4 +627,15 @@ export class ZonesStore {
     const z = this._zonas();
     return z.status === 'ready' ? z.value.find((x) => x.ID === id)?.NAME ?? null : null;
   }
+}
+
+/** «sin el lado B del 22», para la lista de geocercas; vacío si entran los dos bordes. */
+export function textoDeBordes(span: SpanDeZona | null): string {
+  if (!span) return '';
+  const [lo, hi] = [Math.min(span.desde, span.hasta), Math.max(span.desde, span.hasta)];
+  const fuera = [
+    ...(span.sinPrimero ? [`el lado B del ${lo}`] : []),
+    ...(span.sinUltimo ? [`el lado A del ${hi}`] : [])
+  ];
+  return fuera.length ? `sin ${fuera.join(' ni ')}` : '';
 }
