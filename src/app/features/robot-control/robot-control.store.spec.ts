@@ -53,8 +53,12 @@ function tanda(status: RobotBatchView['Status'], zonas: number[] = [1], cambios:
   };
 }
 
-function latido(mision: { RunId: string; Status: 'PREPARING' | 'RUNNING' | 'PAUSED' | 'RETURNING' }): RobotStatusView {
+function latido(
+  mision: { RunId: string; Status: 'PREPARING' | 'RUNNING' | 'PAUSED' | 'RETURNING'; PauseReason?: string },
+  extra: { alertas?: string[]; dueno?: { IdInventory: string; InventoryName: string } } = {}
+): RobotStatusView {
   return {
+    MissionOwner: extra.dueno ?? null,
     IdDevice: 7,
     DeviceName: 'R1',
     RobotId: 'r1',
@@ -67,14 +71,22 @@ function latido(mision: { RunId: string; Status: 'PREPARING' | 'RUNNING' | 'PAUS
       NextExpectedS: 5,
       State: 'STOPPED',
       Activity: 'INVENTORY',
-      Mission: { RunId: mision.RunId, Type: 'INVENTORY', Tramo: null, TramosDone: 1, TramosTotal: 4, Status: mision.Status },
+      Mission: {
+        RunId: mision.RunId,
+        Type: 'INVENTORY',
+        Tramo: null,
+        TramosDone: 1,
+        TramosTotal: 4,
+        Status: mision.Status,
+        PauseReason: mision.PauseReason ?? null
+      },
       Pose: null,
       Chassis: null,
       Jetson: null,
       Rfid: null,
       Camera: null,
       Network: null,
-      Alerts: []
+      Alerts: extra.alertas ?? []
     }
   };
 }
@@ -193,13 +205,26 @@ describe('RobotControlStore', () => {
     await conRobot();
     store.verZona(1);
 
-    expect(store.recorridoSinTanda()).toEqual({ runId: 'run-manual' });
+    expect(store.recorridoSinTanda()).toEqual({ runId: 'run-manual', otroInventario: null });
     expect(store.botones().iniciar).toBeFalse();
     expect(store.botones().motivo).toContain('no se inició desde KiBot');
     // El sondeo sigue: una segunda vuelta vuelve a pedir el avance.
     const antes = api.progresos;
     await store.refrescar();
     expect(api.progresos).toBeGreaterThan(antes);
+  });
+
+  it('una misión de otro inventario lo dice, y no la confunde con una lanzada fuera de KiBot', async () => {
+    api.latidoActual = latido(
+      { RunId: 'run-otro', Status: 'RUNNING' },
+      { dueno: { IdInventory: 'inv-2', InventoryName: '24Noviembre_Ruta01' } }
+    );
+    await conRobot();
+
+    expect(store.recorridoSinTanda()?.otroInventario?.IdInventory).toBe('inv-2');
+    expect(store.botones().iniciar).toBeFalse();
+    expect(store.botones().motivo).toContain('«24Noviembre_Ruta01»');
+    expect(store.botones().motivo).not.toContain('no se inició desde KiBot');
   });
 
   it('sin tanda ni misión viva, no hay recorrido que seguir', async () => {
@@ -303,6 +328,39 @@ describe('RobotControlStore', () => {
     await store.refrescar();
 
     expect(store.enPausa()).toBeTrue();
+  });
+
+  it('la pausa del vigía (POSE_RECOVERY) avisa pero deja reanudar', async () => {
+    api.tandaActual = tanda('Running', [1]);
+    api.latidoActual = latido({ RunId: 'run-1', Status: 'PAUSED', PauseReason: 'POSE_RECOVERY' });
+    await conRobot();
+    await store.refrescar();
+
+    expect(store.motivoDePausa()).toBe('POSE_RECOVERY');
+    expect(store.botones().reanudar).toBeTrue();
+    expect(store.botones().motivo).toContain('reubicando');
+    expect(store.perdido()).toBeFalse();
+  });
+
+  it('perdido en el mapa: lo dice y deja reanudar y volver a casa', async () => {
+    api.tandaActual = tanda('Running', [1]);
+    api.latidoActual = latido({ RunId: 'run-1', Status: 'PAUSED', PauseReason: 'POSE_LOST' }, { alertas: ['POSE_LOST'] });
+    await conRobot();
+    await store.refrescar();
+
+    expect(store.perdido()).toBeTrue();
+    expect(store.botones().reanudar).toBeTrue();
+    expect(store.botones().casa).toBeTrue();
+    expect(store.botones().motivo).toContain('se perdió en el mapa');
+  });
+
+  it('el aviso de perdido de otro recorrido no es de este', async () => {
+    api.tandaActual = tanda('Running', [1]);
+    api.latidoActual = latido({ RunId: 'run-viejo', Status: 'PAUSED', PauseReason: 'POSE_LOST' }, { alertas: ['POSE_LOST'] });
+    await conRobot();
+    await store.refrescar();
+
+    expect(store.perdido()).toBeFalse();
   });
 
   it('Reanudar manda RESUME a la tanda en marcha', async () => {

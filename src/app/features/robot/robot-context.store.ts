@@ -3,7 +3,7 @@ import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 import { apiFailure } from '../../core/http/api-error';
 import { Async } from '../warehouse-map/warehouse-map.store';
 import { RobotApiService } from './robot-api.service';
-import { RobotBatchView, RobotInventory, RobotProgress, RobotStatusView, avanceDe } from './robot.models';
+import { RobotBatchView, RobotInventory, RobotProgress, RobotStatusView, avanceDe, robotPerdido } from './robot.models';
 
 const CLAVE_INVENTARIO = 'kibot.contexto.inventario';
 const CLAVE_ROBOT = 'kibot.contexto.robot';
@@ -83,12 +83,21 @@ export class RobotContextStore implements OnDestroy {
     return t && zona ? { numero: t.Current + 1, total: t.Zones.length, nombre: zona.Name } : null;
   });
 
-  /** En pausa según el latido, solo si la misión es la de la zona en curso. */
-  readonly enPausa = computed(() => {
+  /** La misión del latido, solo si es la de la zona en curso: una vieja no dice nada. */
+  private readonly mision = computed(() => {
     const t = this.enMarcha();
     const m = this._latido()?.Status?.Mission ?? null;
-    return !!t && !!m && t.CurrentRunId !== null && m.RunId === t.CurrentRunId && m.Status === 'PAUSED';
+    return t && m && t.CurrentRunId !== null && m.RunId === t.CurrentRunId ? m : null;
   });
+
+  /** En pausa según el latido, solo si la misión es la de la zona en curso. */
+  readonly enPausa = computed(() => this.mision()?.Status === 'PAUSED');
+
+  /** Quién la pausó (`OPERATOR`, `POSE_RECOVERY`, `POSE_LOST`, `ESTOP`), solo en pausa. */
+  readonly motivoDePausa = computed(() => (this.enPausa() ? this.mision()?.PauseReason ?? null : null));
+
+  /** El robot de la tanda en marcha se perdió en el mapa. */
+  readonly perdido = computed(() => this.mision() !== null && robotPerdido(this._latido()?.Status));
 
   /** Carga los inventarios (una vez; `forzar` para releerlos) y rehace la elección guardada. */
   async cargar(forzar = false): Promise<void> {

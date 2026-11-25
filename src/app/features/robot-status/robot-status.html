@@ -64,13 +64,27 @@
                 <dt>Dónde</dt>
                 <dd>{{ ubicacionDe(s.Status.Pose) }}</dd>
               </div>
+              @if (s.Status.Localization; as v) {
+                <div>
+                  <dt>Vigía de posición</dt>
+                  <dd [class.grave]="localizacionGrave(v.State)">
+                    {{ textoDeLocalizacion(v.State) }}
+                    @if (v.MatchPct !== null && v.MatchPct !== undefined) {
+                      <span class="dato">· {{ v.MatchPct | number: '1.0-0' }} % de coincidencia </span>
+                    }
+                    @if (v.Since) {
+                      <span class="dato">· desde {{ v.Since | date: 'shortTime' }}</span>
+                    }
+                  </dd>
+                </div>
+              }
             </dl>
 
             @if (s.Status.Mission; as m) {
               <p class="mision">
                 Misión de {{ textoDeActividad(m.Type).toLowerCase() }}
                 @if (m.Status === 'PAUSED') {
-                  · <strong>En pausa</strong>
+                  · <strong>{{ textoDePausa(m.PauseReason) }}</strong>
                 } @else if (m.Status === 'RETURNING') {
                   · <strong>Volviendo</strong>
                 }
@@ -80,7 +94,23 @@
                 @if (m.TramosTotal) {
                   · {{ m.TramosDone ?? 0 }} de {{ m.TramosTotal }} tramos
                 }
+                @if (s.MissionOwner; as o) {
+                  · inventario «{{ o.InventoryName ?? o.IdInventory }}»
+                } @else {
+                  · lanzada fuera de KiBot
+                }
               </p>
+            }
+
+            @if (robotPerdido(s.Status) && s.MissionOwner) {
+              <div class="perdido" role="alert">
+                <span><strong>El robot se perdió en el mapa.</strong> Revísalo en el sitio o mándalo a casa.</span>
+                <kibot-button size="small" variant="outline" tone="error" [busy]="store.ordenando()"
+                              (pressed)="volverACasa(s.MissionOwner!.IdInventory, fila.IdDevice)">Volver a casa (RTH)</kibot-button>
+              </div>
+              @if (store.errorDeOrden(); as e) {
+                <p class="aviso aviso--error">{{ e }}</p>
+              }
             }
 
             @if (s.Status.Alerts.length > 0) {
@@ -116,6 +146,9 @@
                       <li>
                         <span class="dato">{{ c.Timestamp | date: 'short' }}</span>
                         {{ textoDeEstado(c.State) }} · {{ textoDeActividad(c.Activity) }}
+                        @if (c.MissionStatus === 'PAUSED') {
+                          · {{ textoDePausa(c.PauseReason) }}
+                        }
                         @for (aviso of c.Alerts; track aviso) {
                           <span class="etiqueta-aviso">{{ textoDeAviso(aviso) }}</span>
                         }

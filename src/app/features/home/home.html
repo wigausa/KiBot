@@ -28,8 +28,10 @@
   @if (contexto.enMarcha()) {
     <a class="tarjeta en-curso" routerLink="/control">
       <div class="en-curso__cabecera">
-        <span class="insignia" [class.insignia--activa]="!contexto.enPausa()" [class.insignia--aviso]="contexto.enPausa()">
-          {{ contexto.enPausa() ? 'En pausa' : 'Recorriendo' }}
+        <span class="insignia" [class.insignia--activa]="!contexto.enPausa() && !contexto.perdido()"
+              [class.insignia--aviso]="contexto.enPausa() && !contexto.perdido()"
+              [class.insignia--error]="contexto.perdido()">
+          {{ contexto.enPausa() ? textoDePausa(contexto.motivoDePausa()) : contexto.perdido() ? 'Perdido en el mapa' : 'Recorriendo' }}
         </span>
         @if (contexto.zonaEnCurso(); as z) {
           <span class="en-curso__zona">Zona {{ z.numero }} de {{ z.total }} · {{ z.nombre }}</span>

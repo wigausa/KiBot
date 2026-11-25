@@ -2,7 +2,15 @@ import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 
 import { apiFailure } from '../../core/http/api-error';
 import { FalloDeOrden, RobotApiService, falloDeOrden } from '../robot/robot-api.service';
-import { RobotBatchView, RobotInventory, RobotProgress, RobotStatusView, avanceDe } from '../robot/robot.models';
+import {
+  RobotBatchView,
+  RobotInventory,
+  RobotMissionOwner,
+  RobotProgress,
+  RobotStatusView,
+  avanceDe,
+  robotPerdido
+} from '../robot/robot.models';
 import { Async } from '../warehouse-map/warehouse-map.store';
 
 const OCIOSO = { status: 'idle' } as const;
@@ -104,18 +112,26 @@ export class RobotControlStore implements OnDestroy {
   });
 
   /**
-   * El robot está recorriendo algo que <b>no</b> se inició desde KiBot (sin tanda en marcha): un
-   * recorrido lanzado en el propio robot, o uno reproducido por el simulador. Se sabe por el latido
-   * (una misión viva) o por el avance (su recorrido sigue abierto). Mientras dure se sigue su avance
-   * y no se deja iniciar otro.
+   * El robot está recorriendo algo sin tanda en marcha en ESTE inventario. Se sabe por el latido (una
+   * misión viva) o por el avance (su recorrido sigue abierto). Mientras dure se sigue su avance y no
+   * se deja iniciar otro. Puede ser:
+   * <ul>
+   *   <li>de <b>otro inventario</b> (`otroInventario`): la tanda es por inventario y el latido por
+   *       robot, así que mirando otro inventario no se ve. El backend dice de quién es la misión.</li>
+   *   <li><b>ajeno</b> (`otroInventario` nulo): lanzado en el propio robot, sin la nube. Desde el
+   *       2026-11-24 sus lecturas no se guardan en ningún inventario.</li>
+   * </ul>
    */
-  readonly recorridoSinTanda = computed<{ runId: string | null } | null>(() => {
+  readonly recorridoSinTanda = computed<{ runId: string | null; otroInventario: RobotMissionOwner | null } | null>(() => {
     if (this.enMarcha() !== null) return null;
     const latido = this._latido();
     const m = latido?.Signal === 'OK' ? latido.Status?.Mission ?? null : null;
-    if (m && m.Status !== 'FINISHED' && m.RunId) return { runId: m.RunId };
+    if (m && m.Status !== 'FINISHED' && m.RunId) {
+      const dueno = latido?.MissionOwner ?? null;
+      return { runId: m.RunId, otroInventario: dueno && dueno.IdInventory !== this.inventarioId() ? dueno : null };
+    }
     const p = this._progreso();
-    return p?.RunId && !p.Closed ? { runId: p.RunId } : null;
+    return p?.RunId && !p.Closed ? { runId: p.RunId, otroInventario: null } : null;
   });
 
   /** La zona que recorre ahora, con su posición: «Zona 2 de 3». */
@@ -134,6 +150,15 @@ export class RobotControlStore implements OnDestroy {
 
   /** Pausada: se puede reanudar, cancelar o volver al dock. */
   readonly enPausa = computed(() => this.mision()?.Status === 'PAUSED');
+
+  /** Quién la pausó (`OPERATOR`, `POSE_RECOVERY`, `POSE_LOST`, `ESTOP`), solo en pausa. */
+  readonly motivoDePausa = computed(() => (this.enPausa() ? this.mision()?.PauseReason ?? null : null));
+
+  /**
+   * El robot de la tanda en marcha se perdió en el mapa: pausa `POSE_LOST`, o el latido avisa
+   * `POSE_LOST`/`POSE_OFFSET`. Se enseña en grande con «Volver a casa» al lado.
+   */
+  readonly perdido = computed(() => this.mision() !== null && robotPerdido(this._latido()?.Status));
   readonly volviendo = computed(() => this.mision()?.Status === 'RETURNING');
 
   /**
@@ -203,16 +228,19 @@ export class RobotControlStore implements OnDestroy {
     if (!listo) {
       return { iniciar: false, reanudar: false, pausar: false, detener: false, casa: false, motivo: null };
     }
-    if (enMarcha === null && this.recorridoSinTanda() !== null) {
+    const sinTanda = enMarcha === null ? this.recorridoSinTanda() : null;
+    if (sinTanda !== null) {
       return {
         iniciar: false,
         reanudar: false,
         pausar: false,
         detener: false,
         casa: false,
-        motivo:
-          'El robot está en un recorrido que no se inició desde KiBot: se ve su avance, pero no se puede ' +
-          'iniciar otro ni mandarle órdenes hasta que termine.'
+        motivo: sinTanda.otroInventario
+          ? `El robot está recorriendo el inventario «${sinTanda.otroInventario.InventoryName ?? 'otro'}». ` +
+            'Cámbiate a ese inventario para seguirlo o mandarle órdenes.'
+          : 'El robot está en un recorrido que no se inició desde KiBot (desde su panel o el celular): sus ' +
+            'lecturas no se guardan en ningún inventario. No se puede iniciar otro ni mandarle órdenes hasta que termine.'
       };
     }
     if (enMarcha === null) {
@@ -252,7 +280,12 @@ export class RobotControlStore implements OnDestroy {
         ? 'El robot vuelve a casa.'
         : arrancando
           ? 'El robot está preparando la misión: se podrá pausar cuando arranque.'
-          : null
+          : this.motivoDePausa() === 'POSE_RECOVERY'
+            ? 'El robot se está reubicando en el mapa y se reanudará solo en unos segundos. Si reanudas ahora, ' +
+              'interrumpes la reubicación.'
+            : this.perdido()
+              ? 'El robot se perdió en el mapa: revísalo y reanuda, o mándalo a casa.'
+              : null
     };
   });
 

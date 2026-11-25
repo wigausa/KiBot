@@ -271,6 +271,16 @@ export interface RobotStatusView {
   Status: RobotStatusData;
   /** Últimos cambios de estado y avisos, del más nuevo al más viejo. Solo en el detalle. */
   Recent?: RobotStatusChange[] | null;
+  /**
+   * De qué inventario es la misión del latido, si la emitió la plataforma. Nulo sin misión o si es
+   * ajena (lanzada en el robot, sin la nube): el latido es por robot y la tanda por inventario.
+   */
+  MissionOwner?: RobotMissionOwner | null;
+}
+
+export interface RobotMissionOwner {
+  IdInventory: string;
+  InventoryName: string | null;
 }
 
 export interface RobotStatusChange {
@@ -278,7 +288,18 @@ export interface RobotStatusChange {
   Reason: string | null;
   State: string | null;
   Activity: string | null;
+  MissionStatus?: string | null;
+  PauseReason?: string | null;
   Alerts: string[];
+}
+
+/** El vigía de mapa: si la posición que cree el robot casa con lo que ve su láser. */
+export interface RobotStatusLocalization {
+  /** `OK`, `SUSPECT`, `AMBIGUOUS`, `LOST`, `OFFSET` o `DOCK_MISMATCH`. */
+  State: string | null;
+  /** % del láser que cae sobre las paredes del mapa. */
+  MatchPct: number | null;
+  Since: string | null;
 }
 
 export interface RobotStatusData {
@@ -295,6 +316,8 @@ export interface RobotStatusData {
   Rfid: { Connected: boolean | null; Reading: boolean | null; ReadsPerS: number | null } | null;
   Camera: { Connected: boolean | null; Running: boolean | null } | null;
   Network: { WifiDbm: number | null; Vpn: boolean | null; GatewayOk: boolean | null; InternetOk: boolean | null } | null;
+  /** El vigía de mapa (firmware 2.11.0). Nulo si no está mirando. */
+  Localization?: RobotStatusLocalization | null;
   Alerts: string[];
 }
 
@@ -310,6 +333,12 @@ export interface RobotStatusMission {
    * sabe. `PREPARING` mientras arranca. Nulo en los latidos de antes de que existieran las órdenes.
    */
   Status?: 'PREPARING' | 'RUNNING' | 'PAUSED' | 'RETURNING' | 'FINISHED' | null;
+  /**
+   * Con `PAUSED`, quién la pausó: `OPERATOR` (panel o nube), `POSE_RECOVERY` (el vigía corrige la
+   * posición y se reanuda sola en 10-20 s), `POSE_LOST` (se dio por perdido: hay que mirar) o
+   * `ESTOP`. Un valor que no conocemos se enseña tal cual.
+   */
+  PauseReason?: string | null;
 }
 
 /** `X`/`Y` son del mapa del robot (Reeman), no del nuestro: para enseñar sirve la dirección. */
@@ -351,8 +380,57 @@ const AVISOS: Record<string, string> = {
   RFID_DOWN: 'El lector RFID no responde',
   CAMERA_DOWN: 'La cámara no responde',
   CLOCK_UNSYNCED: 'Reloj sin sincronizar: las horas de las lecturas no son fiables',
-  DISK_LOW: 'Poco disco en el robot'
+  DISK_LOW: 'Poco disco en el robot',
+  CHASSIS_UNREACHABLE: 'No llega al chasis: robot apagado o sin red',
+  POSE_LOST: 'Robot perdido en el mapa',
+  POSE_OFFSET: 'Posición desfasada en el mapa',
+  DOCK_POSE_MISMATCH: 'En el dock, pero su posición no: hay que reubicarlo',
+  POSE_MONITOR_DOWN: 'El vigía de posición no está mirando'
 };
+
+const PAUSAS: Record<string, string> = {
+  OPERATOR: 'En pausa',
+  POSE_RECOVERY: 'Reubicándose · se reanuda sola',
+  POSE_LOST: 'Perdido en el mapa',
+  ESTOP: 'Seta pulsada'
+};
+
+const LOCALIZACIONES: Record<string, string> = {
+  OK: 'Bien ubicado',
+  SUSPECT: 'Casa poco con el mapa (suele ser el cooler lleno)',
+  AMBIGUOUS: 'Dudoso: casa también en otro sitio',
+  LOST: 'Perdido en el mapa',
+  OFFSET: 'Desfasado en el mapa',
+  DOCK_MISMATCH: 'En el dock, pero su posición no'
+};
+
+/** Las alertas del vigía que dicen que el robot no sabe dónde está. */
+const ALERTAS_DE_PERDIDO = ['POSE_LOST', 'POSE_OFFSET'];
+
+/** Quién pausó la misión, en palabras. Sin motivo (firmware viejo), «En pausa». */
+export function textoDePausa(motivo: string | null | undefined): string {
+  return motivo ? (PAUSAS[motivo] ?? `En pausa (${motivo})`) : 'En pausa';
+}
+
+/** El estado del vigía de mapa, en palabras. */
+export function textoDeLocalizacion(estado: string | null | undefined): string {
+  return estado ? (LOCALIZACIONES[estado] ?? estado) : '—';
+}
+
+/** `SUSPECT` y `AMBIGUOUS` no son alerta (salen con el cooler lleno y el robot bien ubicado). */
+export function localizacionGrave(estado: string | null | undefined): boolean {
+  return estado === 'LOST' || estado === 'OFFSET' || estado === 'DOCK_MISMATCH';
+}
+
+/**
+ * El robot se perdió en el mapa: su misión está en pausa por `POSE_LOST`, o el latido avisa
+ * `POSE_LOST`/`POSE_OFFSET`. Pide que alguien mire, o mandarlo a casa.
+ */
+export function robotPerdido(data: RobotStatusData | null | undefined): boolean {
+  if (!data) return false;
+  if (data.Mission?.Status === 'PAUSED' && data.Mission.PauseReason === 'POSE_LOST') return true;
+  return data.Alerts.some((a) => ALERTAS_DE_PERDIDO.includes(a));
+}
 
 /** Lo que hace el robot, en palabras. Un valor que no conocemos se enseña tal cual. */
 export function textoDeEstado(estado: string | null | undefined): string {

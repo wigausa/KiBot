@@ -16,7 +16,7 @@ import { KIBOT_NAV_ITEMS } from '../../core/navigation/nav-items';
 import { KiBotIcon } from '../../shared/ui/kibot-icon/kibot-icon';
 import { KiBotLoader } from '../../shared/ui/kibot-loader/kibot-loader';
 import { RobotContextStore } from '../robot/robot-context.store';
-import { textoDeEstado } from '../robot/robot.models';
+import { textoDeEstado, textoDePausa } from '../robot/robot.models';
 
 /** Tiempo que se sostiene el spinner antes de abrir la cortina. */
 const BOOT_HOLD_MS = 1700;
@@ -54,6 +54,8 @@ export class Home implements OnInit {
     const nombre = this.sesion.usuario?.split(/[\s@]/)[0];
     return nombre ? `Hola, ${nombre}` : 'Hola';
   });
+
+  protected readonly textoDePausa = textoDePausa;
 
   protected readonly conSenal = computed(() => this.contexto.latido()?.Signal === 'OK');
 
