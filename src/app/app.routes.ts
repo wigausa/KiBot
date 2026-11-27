@@ -22,44 +22,44 @@ export const routes: Routes = [
       { path: '', pathMatch: 'full', redirectTo: 'inicio' },
       {
         path: 'inicio',
-        title: 'Inicio · KiBot',
+        title: 'KiBot',
         loadComponent: () => import('./features/home/home').then((m) => m.Home)
       },
       {
         path: 'inventarios',
-        title: 'Inventarios · KiBot',
+        title: 'KiBot',
         loadComponent: () => import('./features/inventories/inventories').then((m) => m.Inventories)
       },
       {
         path: 'inventarios/:id/lecturas',
-        title: 'Lecturas del inventario · KiBot',
+        title: 'KiBot',
         loadComponent: () =>
           import('./features/inventory-readings/inventory-readings').then((m) => m.InventoryReadings)
       },
       {
         path: 'control',
-        title: 'Control del recorrido · KiBot',
+        title: 'KiBot',
         loadComponent: () =>
           import('./features/robot-control/robot-control').then((m) => m.RobotControl)
       },
       {
         path: 'buscar',
-        title: 'Buscar cajas · KiBot',
+        title: 'KiBot',
         loadComponent: () => import('./features/search/search').then((m) => m.Search)
       },
       {
         path: 'buscar-robot',
-        title: 'Buscar con el robot · KiBot',
+        title: 'KiBot',
         loadComponent: () => import('./features/robot-search/robot-search').then((m) => m.RobotSearchPage)
       },
       {
         path: 'estado',
-        title: 'Estado del equipo y alertas · KiBot',
+        title: 'KiBot',
         loadComponent: () => import('./features/robot-status/robot-status').then((m) => m.RobotStatus)
       },
       {
         path: 'planos',
-        title: 'Planos y zonas · KiBot',
+        title: 'KiBot',
         loadComponent: () => import('./features/maps-zones/maps-zones').then((m) => m.MapsZones)
       },
 

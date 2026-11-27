@@ -58,6 +58,22 @@ export interface WarehousePlan {
    * de la rejilla. Cada uno es un pasillo con código en vez de número (`C2`, `C1A`).
    */
   bordes?: PlanBorde[];
+
+  /**
+   * Los **cuartos** (2026-11-27): `Cooler 1`, `Cooler 2`… por rango de pasillos. El cuarto de un
+   * borde sale de su posición, salvo que un cuarto lo nombre en `bordes`. No son dibujo: se cambian en
+   * el mismo plano, con una versión nueva.
+   */
+  cuartos?: PlanCuarto[];
+}
+
+/** Un cuarto: `{ nombre: 'Cooler 1', desde: 1, hasta: 14 }`, o solo `bordes` asignados a mano. */
+export interface PlanCuarto {
+  nombre: string;
+  desde?: number;
+  hasta?: number;
+  /** Bordes asignados a mano a este cuarto, por código. */
+  bordes?: string[];
 }
 
 /**
@@ -223,6 +239,11 @@ export interface WarehouseMap {
   ResolvedWith: WarehouseLayoutConstants;
   /** Las geocercas: dónde está cada zona en este plano. Ver `features/zones/geofence.ts`. */
   Zones?: WarehouseMapZone[];
+  /**
+   * La receta con la que se expandió (nula en los planos que no la guardan). De ella salen los
+   * cuartos, que se cambian en el mismo plano con una versión nueva.
+   */
+  Plan?: WarehousePlan | null;
 }
 
 /**
@@ -275,6 +296,8 @@ export interface WarehouseAisle {
   Number: number | null;
   /** El código de un tramo de borde (`C2`) cuando no tiene número. Sus anclas son `.1` e `.I`. */
   Section?: string | null;
+  /** El cuarto (`Cooler 1`), sacado de los `cuartos` de la receta. */
+  Room?: string | null;
   X: number;
   Y: number;
   Length: number;
@@ -321,6 +344,8 @@ export interface WarehouseShelvingUnit {
    * rack acostado de un borde horizontal. En horizontal, `left` es la cara de menor Y.
    */
   Rotation?: number;
+  /** El cuarto de la estantería; nulo si sus caras dan a dos cuartos. */
+  Room?: string | null;
   /** Dos caras; una sola en un rack de borde (la otra da al muro). */
   Faces: WarehouseRackFace[];
 }

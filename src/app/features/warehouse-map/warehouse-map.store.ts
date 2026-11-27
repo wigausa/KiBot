@@ -49,28 +49,47 @@ export class WarehouseMapStore {
   readonly cargando = computed(() => this._preview().status === 'loading');
   readonly guardando = computed(() => this._guardado().status === 'loading');
 
-  /** El mapa ya expandido, que es lo que dibuja el lienzo. */
+  /**
+   * La última previsualización que salió bien. Mientras llega la siguiente —o si la siguiente
+   * falla— la pantalla sigue enseñando esta: sin ella, cada gesto dejaba el lienzo vacío un momento
+   * (el parpadeo) y un plano con error hacía desaparecer el dibujo.
+   */
+  private readonly _ultimaVista = signal<PlanPreview | null>(null);
+
+  /** Lo que se enseña: la previsualización vigente o, mientras llega otra, la anterior. */
+  private readonly vista = computed(() => {
+    const estado = this._preview();
+    if (estado.status === 'ready') return estado.value;
+    return estado.status === 'loading' ? this._ultimaVista() : null;
+  });
+
+  /** Si el plano escrito no tiene ni un pasillo: entonces no hay dibujo que conservar. */
+  private readonly sinPasillos = computed(() => {
+    try {
+      const plan = JSON.parse(this.texto()) as Partial<WarehousePlan> | null;
+      return (plan?.pasillos ?? []).length === 0;
+    } catch {
+      return false;
+    }
+  });
+
+  /**
+   * El mapa ya expandido, que es lo que dibuja el lienzo. Si el plano actual no se pudo expandir,
+   * el último que sí: el error se dice en el panel, pero el dibujo no se pierde.
+   */
   readonly mapa = computed(() => {
     const estado = this._preview();
-    return estado.status === 'ready' ? estado.value.Map : null;
+    if (estado.status === 'ready') return estado.value.Map;
+    return this.sinPasillos() ? null : (this._ultimaVista()?.Map ?? null);
   });
 
-  readonly resumen = computed(() => {
-    const estado = this._preview();
-    return estado.status === 'ready' ? estado.value.Resumen : null;
-  });
+  readonly resumen = computed(() => this.vista()?.Resumen ?? null);
 
   /** Lo que hay que arreglar en el plano. No es un fallo: es el contenido de la pantalla. */
-  readonly erroresDelPlano = computed(() => {
-    const estado = this._preview();
-    return estado.status === 'ready' ? estado.value.Errors : [];
-  });
+  readonly erroresDelPlano = computed(() => this.vista()?.Errors ?? []);
 
   /** Lo que conviene mirar, pero no impide guardar. */
-  readonly avisos = computed(() => {
-    const estado = this._preview();
-    return estado.status === 'ready' ? estado.value.Warnings : [];
-  });
+  readonly avisos = computed(() => this.vista()?.Warnings ?? []);
 
   /**
    * <b>La regla de la pantalla.</b> Solo se guarda un plano que se haya previsualizado y haya salido
@@ -119,7 +138,10 @@ export class WarehouseMapStore {
       // provisional; para guardar no (ver `faltaNombre`).
       const paraVer = plan.nombre?.trim() ? plan : { ...plan, nombre: 'Sin nombre' };
       const respuesta = await this.api.previewPlan(paraVer);
-      if (mio === this.peticion) this._preview.set({ status: 'ready', value: respuesta });
+      if (mio === this.peticion) {
+        this._preview.set({ status: 'ready', value: respuesta });
+        this._ultimaVista.set(respuesta);
+      }
     } catch (error) {
       if (mio === this.peticion) this._preview.set(this.fallo(error));
     }

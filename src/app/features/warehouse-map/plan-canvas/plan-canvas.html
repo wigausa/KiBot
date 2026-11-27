@@ -199,6 +199,35 @@
       [attr.stroke-width]="trazo() * 2"
     />
 
+    <!-- Los cuartos (Cooler 1, Cooler 2): una banda bajo todo lo demás, con su nombre encima. -->
+    @for (c of bandasDeCuarto(); track c.nombre) {
+      <g [attr.class]="c.clase">
+        <rect
+          class="cuarto__area"
+          [attr.x]="c.x"
+          [attr.y]="c.y"
+          [attr.width]="c.ancho"
+          [attr.height]="c.fondo"
+          [attr.stroke-width]="trazo() * 4"
+          [attr.stroke-dasharray]="trazo() * 12 + ' ' + trazo() * 8"
+        >
+          <title>{{ c.nombre }}</title>
+        </rect>
+        <text
+          class="cuarto__nombre"
+          [attr.x]="c.nombreX"
+          [attr.y]="c.nombreY"
+          [attr.transform]="derecho(c.nombreX)"
+          [attr.font-size]="tamanoDeNumero() * 1.6"
+          text-anchor="middle"
+          paint-order="stroke fill"
+          [attr.stroke-width]="trazo() * 6"
+        >
+          {{ c.nombre }}
+        </text>
+      </g>
+    }
+
     @for (pasillo of pasillosDibujables(); track pasillo.id) {
       <g class="calle" [class.calle--borde]="pasillo.borde">
         <rect

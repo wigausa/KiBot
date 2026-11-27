@@ -180,6 +180,31 @@
     </div>
   </div>
 
+  @if (mapaVigente(); as vigente) {
+    <section class="cuartos-del-plano">
+      @if (vigente.Plan) {
+        <kibot-cuartos-editor
+          [cuartos]="cuartosDelPlano()"
+          [pasillos]="pasillosDelPlano()"
+          [bordes]="bordesDelPlano()"
+          [deshabilitado]="guardandoCuartos()"
+          (cambia)="cuartosEditados.set($event)"
+        />
+        @if (cuartosEditados() !== null) {
+          <div class="formulario__acciones">
+            <kibot-button variant="outline" size="small" (pressed)="cuartosEditados.set(null)">Descartar</kibot-button>
+            <kibot-button size="small" [busy]="guardandoCuartos()" (pressed)="guardarCuartos()">Guardar cuartos</kibot-button>
+          </div>
+          <p class="campo__ayuda">
+            Se guarda como una versión nueva del mismo plano. Los inventarios ya hechos siguen con los cuartos de su versión.
+          </p>
+        }
+      } @else {
+        <p class="campo__ayuda">Este plano no guarda su receta: para darle cuartos, duplícalo editando el dibujo.</p>
+      }
+    </section>
+  }
+
   @if (versiones().status === 'loading') {
     <kibot-loading-indicator [size]="32" label="Cargando el historial" />
   }

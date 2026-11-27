@@ -202,6 +202,31 @@
   font-weight: 600;
 }
 
+// --- cuartos (Cooler 1, Cooler 2) ----------------------------------------------------------
+
+// Neutros del tema: el cuarto es estructura, no un dato que tenga que competir con las zonas.
+.cuarto {
+  --cuarto: var(--kibot-fg);
+  pointer-events: none;
+}
+
+.cuarto--c1 {
+  --cuarto: var(--kibot-fg-muted);
+}
+
+.cuarto__area {
+  fill: var(--cuarto);
+  fill-opacity: 0.06;
+  stroke: var(--cuarto);
+  stroke-opacity: 0.8;
+}
+
+.cuarto__nombre {
+  fill: var(--cuarto);
+  stroke: var(--kibot-surface);
+  font-weight: 600;
+}
+
 // --- elegir una geocerca ------------------------------------------------------------------
 
 // Cada pasillo es un botón: se pulsa el primero y el último de la zona.

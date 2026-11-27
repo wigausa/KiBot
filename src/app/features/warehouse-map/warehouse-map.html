@@ -86,16 +86,20 @@
         <p class="panel__pista">Ponle nombre al plano para poder guardarlo.</p>
       }
 
-      @if (store.cargando()) {
+      <!-- Mientras se recalcula se sigue viendo lo anterior: solo la primera vez hay indicador. -->
+      @if (store.cargando() && !store.resumen()) {
         <kibot-loading-indicator [size]="48" label="Expandiendo el plano" />
-      } @else if (store.preview(); as estado) {
+      }
+      @if (store.preview(); as estado) {
         @if (estado.status === 'error') {
           <kibot-error-state
             [message]="estado.message"
             [details]="estado.details"
             (retry)="store.previsualizar()"
           />
-        } @else if (estado.status === 'ready') {
+        }
+      }
+      @if (store.resumen()) {
           @if (store.resumen(); as resumen) {
             <dl class="resumen">
               <div><dt>Pasillos</dt><dd>{{ resumen.Aisles }}</dd></div>
@@ -129,7 +133,16 @@
               </ul>
             </div>
           }
-        }
+      }
+
+      @if (numerosDePasillo().length > 0) {
+        <kibot-cuartos-editor
+          [cuartos]="cuartos()"
+          [pasillos]="numerosDePasillo()"
+          [bordes]="bordesConCuarto()"
+          [deshabilitado]="store.cargando()"
+          (cambia)="alActuar({ tipo: 'poner-cuartos', cuartos: $event })"
+        />
       }
 
       @if (store.guardado(); as guardado) {

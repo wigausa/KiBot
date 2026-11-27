@@ -15,6 +15,8 @@
   // Una fila del alto de la pantalla: sin esto la fila crece con el contenido y el scroll no aparece.
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
+  // Un solo scroll, el del contenido: el armazón nunca crece, y el menú lateral queda quieto.
+  overflow: hidden;
   background: var(--kibot-page);
   transition: grid-template-columns var(--kibot-motion-slow) var(--kibot-ease-standard);
 }
@@ -50,6 +52,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: var(--kibot-spacing-3);
   width: 100%;
   min-height: 52px;
   padding: var(--kibot-spacing-1);
@@ -229,6 +232,9 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  // Contenedor de lo posicionado de dentro: sin esto, un elemento absoluto de cualquier módulo se
+  // sale de este scroll y alarga el documento (un segundo scroll que mueve también el menú).
+  position: relative;
 }
 
 // En pantallas estrechas el riel pasa abajo, como una barra de pestañas.
@@ -281,4 +287,11 @@
     width: auto;
     opacity: 1;
   }
+}
+
+.brand__nombre {
+  font-size: var(--kibot-font-size-heading4);
+  font-weight: var(--kibot-font-weight-bold);
+  color: var(--kibot-on-rail);
+  letter-spacing: 0.02em;
 }

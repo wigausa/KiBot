@@ -17,6 +17,7 @@ import { anclasDelMapa, carasDeLaZona } from '../../zones/geofence';
 import {
   codigoDeAncla,
   PlanBorde,
+  PlanCuarto,
   TRAMO_BORDE,
   WarehouseAisle,
   WarehouseMap,
@@ -79,7 +80,9 @@ export type PlanCanvasAction =
   | { tipo: 'anadir-borde'; borde: PlanBorde }
   /** Cambia el código o los racks de un borde, por su código actual. */
   | { tipo: 'editar-borde'; codigo: string; nuevoCodigo: string; segmentos: number }
-  | { tipo: 'quitar-borde'; codigo: string };
+  | { tipo: 'quitar-borde'; codigo: string }
+  /** Cambia la lista entera de cuartos (2026-11-27). */
+  | { tipo: 'poner-cuartos'; cuartos: PlanCuarto[] };
 
 /** Si una cara es de un tramo de borde. */
 export function esCaraDeBorde(f: Pick<WarehouseRackFace, 'Tramo'>): boolean {
@@ -371,6 +374,48 @@ export class PlanCanvas {
       };
     })
   );
+
+  /**
+   * Una banda por cuarto (`Room` de pasillos y estanterías, 2026-11-27): el rectángulo que envuelve
+   * todo lo suyo, con el nombre encima. Solo se pinta; no se pulsa.
+   */
+  protected readonly bandasDeCuarto = computed(() => {
+    const mapa = this.map();
+    const cajas = new Map<string, { x0: number; x1: number; y0: number; y1: number }>();
+    const meter = (cuarto: string, x: number, y: number, mx: number, my: number) => {
+      const c = cajas.get(cuarto);
+      if (!c) cajas.set(cuarto, { x0: x - mx, x1: x + mx, y0: y - my, y1: y + my });
+      else {
+        c.x0 = Math.min(c.x0, x - mx);
+        c.x1 = Math.max(c.x1, x + mx);
+        c.y0 = Math.min(c.y0, y - my);
+        c.y1 = Math.max(c.y1, y + my);
+      }
+    };
+
+    for (const a of mapa.Aisles) {
+      if (!a.Room) continue;
+      const aLoLargoDeY = a.Rotation === 90;
+      meter(a.Room, a.X, a.Y, (aLoLargoDeY ? a.Width : a.Length) / 2, (aLoLargoDeY ? a.Length : a.Width) / 2);
+    }
+    const fondo = mapa.ResolvedWith.ShelvingWidth;
+    for (const u of mapa.ShelvingUnits) {
+      if (!u.Room) continue;
+      const acostado = u.Rotation === 90;
+      meter(u.Room, u.CenterX, u.CenterY, (acostado ? u.Length : fondo) / 2, (acostado ? fondo : u.Length) / 2);
+    }
+
+    return [...cajas].map(([nombre, c], i) => ({
+      nombre,
+      clase: `cuarto cuarto--c${i % 2}`,
+      x: c.x0,
+      y: this.yDe(c.y0, c.y1 - c.y0),
+      ancho: c.x1 - c.x0,
+      fondo: c.y1 - c.y0,
+      nombreX: (c.x0 + c.x1) / 2,
+      nombreY: this.yDe(c.y1) - this.tamanoDeNumero() * 0.5
+    }));
+  });
 
   /**
    * La zona que se está situando, por pasillos. Con algo aquí el lienzo entra en <b>modo geocerca</b>:

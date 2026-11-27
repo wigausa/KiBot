@@ -13,6 +13,7 @@ import {
   PlanBloque,
   PlanBorde,
   PlanColumnaDeMuro,
+  PlanCuarto,
   PlanMedidas,
   PlanMuro,
   PlanRangoDePasillos,
@@ -22,7 +23,15 @@ import {
 } from './warehouse-map.models';
 import { CompanyStore } from '../../core/company/company.store';
 import { WarehouseMapStore } from './warehouse-map.store';
+import { CuartosEditor } from './cuartos-editor/cuartos-editor';
+import { bordesConCuarto, quitarBordeDeCuartos, renombrarBordeEnCuartos } from './cuartos-editor/cuartos';
 
+
+/** El plano con esos cuartos; sin ninguno, sin la clave (la receta no arrastra listas vacías). */
+function conCuartos(plan: WarehousePlan, cuartos: PlanCuarto[]): WarehousePlan {
+  const { cuartos: _, ...resto } = plan;
+  return cuartos.length > 0 ? { ...resto, cuartos } : resto;
+}
 
 /** Si un rango de pasillos corre por los mismos tramos que el que se quiere añadir. */
 function mismoTramo(rango: PlanRangoDePasillos, tramos: string | undefined): boolean {
@@ -146,7 +155,7 @@ function planoEnBlanco(companyId: number | null = null): WarehousePlan {
  */
 @Component({
   selector: 'app-warehouse-map',
-  imports: [PlanCanvas, KiBotButton, KiBotErrorState, KiBotLoadingIndicator],
+  imports: [PlanCanvas, KiBotButton, KiBotErrorState, KiBotLoadingIndicator, CuartosEditor],
   providers: [WarehouseMapStore],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './warehouse-map.html',
@@ -183,6 +192,16 @@ export class WarehouseMap {
       if (plan) untracked(() => void this.store.aplicar(plan));
     });
   }
+
+  /** Los cuartos de la receta, los pasillos para su rango y los bordes con su cuarto. */
+  protected readonly cuartos = computed(() => this.planActual()?.cuartos ?? []);
+  protected readonly numerosDePasillo = computed(() =>
+    (this.store.mapa()?.Aisles ?? [])
+      .map((a) => a.Number)
+      .filter((n): n is number => n !== null)
+      .sort((a, b) => a - b)
+  );
+  protected readonly bordesConCuarto = computed(() => bordesConCuarto(this.store.mapa(), this.cuartos()));
 
   protected async guardar(): Promise<void> {
     await this.store.guardar(this.guardarComo() ?? undefined);
@@ -415,17 +434,27 @@ export class WarehouseMap {
         return { ...plan, bordes: [...(plan.bordes ?? []), accion.borde] };
 
       case 'editar-borde':
-        return {
-          ...plan,
-          bordes: (plan.bordes ?? []).map((b) =>
-            b.codigo.toUpperCase() === accion.codigo.toUpperCase()
-              ? { ...b, codigo: accion.nuevoCodigo, segmentos: accion.segmentos }
-              : b
-          )
-        };
+        return conCuartos(
+          {
+            ...plan,
+            bordes: (plan.bordes ?? []).map((b) =>
+              b.codigo.toUpperCase() === accion.codigo.toUpperCase()
+                ? { ...b, codigo: accion.nuevoCodigo, segmentos: accion.segmentos }
+                : b
+            )
+          },
+          // Si el borde estaba asignado a mano a un cuarto, la asignación sigue a su código nuevo.
+          renombrarBordeEnCuartos(plan.cuartos ?? [], accion.codigo, accion.nuevoCodigo)
+        );
 
       case 'quitar-borde':
-        return { ...plan, bordes: (plan.bordes ?? []).filter((b) => b.codigo.toUpperCase() !== accion.codigo.toUpperCase()) };
+        return conCuartos(
+          { ...plan, bordes: (plan.bordes ?? []).filter((b) => b.codigo.toUpperCase() !== accion.codigo.toUpperCase()) },
+          quitarBordeDeCuartos(plan.cuartos ?? [], accion.codigo)
+        );
+
+      case 'poner-cuartos':
+        return conCuartos(plan, accion.cuartos);
     }
   }
 

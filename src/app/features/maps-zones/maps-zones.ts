@@ -16,7 +16,9 @@ import { KiBotTab, KiBotTabs } from '../../shared/ui/kibot-tabs/kibot-tabs';
 import { rejillaDelMapa } from '../box-search/box-search';
 import { RobotApiService } from '../robot/robot-api.service';
 import { CaraResaltada, PlanCanvas, ZonaPintada, zonasPintadasDe } from '../warehouse-map/plan-canvas/plan-canvas';
-import { PlanSaveResult, WarehouseMap as Plano, WarehousePlan } from '../warehouse-map/warehouse-map.models';
+import { PlanCuarto, PlanSaveResult, WarehouseMap as Plano, WarehousePlan } from '../warehouse-map/warehouse-map.models';
+import { CuartosEditor } from '../warehouse-map/cuartos-editor/cuartos-editor';
+import { bordesConCuarto } from '../warehouse-map/cuartos-editor/cuartos';
 import { Async } from '../warehouse-map/warehouse-map.store';
 import { WarehouseMap } from '../warehouse-map/warehouse-map';
 import { Zones } from '../zones/zones';
@@ -74,7 +76,8 @@ interface Duplicado {
     PlanCanvas,
     WarehouseMap,
     Zones,
-    DatePipe
+    DatePipe,
+    CuartosEditor
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './maps-zones.html',
@@ -117,6 +120,50 @@ export class MapsZones implements OnInit {
   protected readonly restaurando = signal(false);
   /** La zona cuyas estanterías se resaltan en el plano. */
   protected readonly zonaResaltada = signal<number | null>(null);
+
+  // --- Los cuartos del plano (2026-11-27): se cambian en el mismo plano, con una versión nueva ---
+  /** Los cuartos editados y sin guardar; null si no se ha tocado nada. */
+  protected readonly cuartosEditados = signal<PlanCuarto[] | null>(null);
+  protected readonly guardandoCuartos = signal(false);
+
+  /** El mapa vigente cargado: solo en él se editan los cuartos. */
+  protected readonly mapaVigente = computed(() => {
+    const p = this.planoCargado();
+    const abierto = this.planoAbierto();
+    return p.status === 'ready' && abierto !== null && this.versionVista() === abierto.Version ? p.value : null;
+  });
+  protected readonly cuartosDelPlano = computed(
+    () => this.cuartosEditados() ?? this.mapaVigente()?.Plan?.cuartos ?? []
+  );
+  protected readonly pasillosDelPlano = computed(() =>
+    (this.mapaVigente()?.Aisles ?? [])
+      .map((a) => a.Number)
+      .filter((n): n is number => n !== null)
+      .sort((a, b) => a - b)
+  );
+  protected readonly bordesDelPlano = computed(() => bordesConCuarto(this.mapaVigente(), this.cuartosDelPlano()));
+
+  protected async guardarCuartos(): Promise<void> {
+    const mapa = this.mapaVigente();
+    const plano = this.planoAbierto();
+    const cuartos = this.cuartosEditados();
+    if (!mapa?.Plan || !plano || cuartos === null) return;
+
+    this.guardandoCuartos.set(true);
+    try {
+      // El backend solo toma de la receta los cuartos: el resto sigue como estaba.
+      const r = await this.zonasApi.guardarVersion({ ...mapa, Plan: { ...mapa.Plan, cuartos } });
+      this.aviso.set({ texto: `Cuartos guardados como versión ${r.Version}.`, detalles: r.Warnings ?? [], error: false });
+      this.cuartosEditados.set(null);
+      void this.cargarPlanos();
+      await this.abrirPlano({ ...plano, Version: r.Version });
+    } catch (error) {
+      const f = apiFailure(error);
+      this.aviso.set({ texto: f.message, detalles: f.details, error: true });
+    } finally {
+      this.guardandoCuartos.set(false);
+    }
+  }
 
   protected readonly rejilla = computed(() => {
     const p = this.planoCargado();
@@ -218,6 +265,7 @@ export class MapsZones implements OnInit {
     if (!plano) return;
     this.versionVista.set(version);
     this.zonaResaltada.set(null);
+    this.cuartosEditados.set(null);
     this.planoCargado.set({ status: 'loading' });
     try {
       const mapa = await this.robotApi.mapa(plano.MapId, version);
