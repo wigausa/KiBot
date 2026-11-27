@@ -14,10 +14,21 @@ import {
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 
 import { anclasDelMapa, carasDeLaZona } from '../../zones/geofence';
-import { codigoDeAncla, WarehouseAisle, WarehouseMap } from '../warehouse-map.models';
+import {
+  codigoDeAncla,
+  PlanBorde,
+  TRAMO_BORDE,
+  WarehouseAisle,
+  WarehouseMap,
+  WarehouseRackFace,
+  WarehouseShelvingUnit
+} from '../warehouse-map.models';
 
-/** Las tres piezas que se pueden colocar. No hay más, y eso es lo que mantiene el plano sano. */
-export type PiezaDelPlano = 'pasillo' | 'bloque' | 'muro';
+/**
+ * Las piezas que se pueden colocar. No hay más, y eso es lo que mantiene el plano sano. El tramo de
+ * borde (2026-11-26) es una fila de racks acostados de una cara, fuera de la rejilla.
+ */
+export type PiezaDelPlano = 'pasillo' | 'bloque' | 'muro' | 'borde';
 
 export type Extremo = 'inicio' | 'fin';
 export type Lado = 'norte' | 'sur' | 'este' | 'oeste';
@@ -63,7 +74,59 @@ export type PlanCanvasAction =
    */
   | { tipo: 'poner-muro'; donde: SitioDelBloque; tramos: 'inferior' | 'superior' | 'completo' }
   /** Quita un muro del mapa por su id: `M01` es uno por coordenadas; `ME4-5.inferior`, el tramo de una columna. */
-  | { tipo: 'quitar-muro'; wallId: string };
+  | { tipo: 'quitar-muro'; wallId: string }
+  /** Un tramo de borde nuevo, ya con su sitio en la rejilla. */
+  | { tipo: 'anadir-borde'; borde: PlanBorde }
+  /** Cambia el código o los racks de un borde, por su código actual. */
+  | { tipo: 'editar-borde'; codigo: string; nuevoCodigo: string; segmentos: number }
+  | { tipo: 'quitar-borde'; codigo: string };
+
+/** Si una cara es de un tramo de borde. */
+export function esCaraDeBorde(f: Pick<WarehouseRackFace, 'Tramo'>): boolean {
+  return f.Tramo === TRAMO_BORDE;
+}
+
+/** Si un rack es de un tramo de borde: tiene una cara de tramo `BORDE`. */
+export function esRackDeBorde(u: WarehouseShelvingUnit): boolean {
+  return u.Faces.some(esCaraDeBorde);
+}
+
+/** Si un rack está acostado: corre a lo largo de X (un borde horizontal). */
+function acostado(u: Pick<WarehouseShelvingUnit, 'Rotation'>): boolean {
+  return Math.abs((u.Rotation ?? 0) - 90) < 1;
+}
+
+/**
+ * La celda de una cara en metros del plano: esquina de abajo a la izquierda, ancho y fondo.
+ *
+ * <p>Un rack de la rejilla son dos celdas lado a lado (la <c>left</c> a la izquierda). Uno de borde
+ * tiene una sola cara y su celda es el rack entero; acostado, corre en X.</p>
+ */
+export function celdaDe(
+  u: WarehouseShelvingUnit,
+  f: Pick<WarehouseRackFace, 'Side'>,
+  medioBloque: number
+): { x: number; y: number; ancho: number; fondo: number } {
+  const unaCara = u.Faces.length === 1;
+  if (acostado(u)) {
+    const y = unaCara ? u.CenterY - medioBloque / 2 : f.Side === 'left' ? u.CenterY - medioBloque : u.CenterY;
+    return { x: u.CenterX - u.Length / 2, y, ancho: u.Length, fondo: medioBloque };
+  }
+  const x = unaCara ? u.CenterX - medioBloque / 2 : f.Side === 'left' ? u.CenterX - medioBloque : u.CenterX;
+  return { x, y: u.CenterY - u.Length / 2, ancho: medioBloque, fondo: u.Length };
+}
+
+/** Si un pasillo corre a lo largo de Y (90°, los de la rejilla) y no de X (la franja de un borde horizontal). */
+function vertical(a: Pick<WarehouseAisle, 'Rotation'>): boolean {
+  return Math.abs(a.Rotation - 90) < 1;
+}
+
+/** El rectángulo de un pasillo en metros del plano, respetando su orientación. */
+export function rectanguloDePasillo(a: WarehouseAisle): { x: number; y: number; ancho: number; fondo: number } {
+  return vertical(a)
+    ? { x: a.X - a.Width / 2, y: a.Y - a.Length / 2, ancho: a.Width, fondo: a.Length }
+    : { x: a.X - a.Length / 2, y: a.Y - a.Width / 2, ancho: a.Length, fondo: a.Width };
+}
 
 /**
  * La zona que se está situando, por pasillos (2026-11-19): el primero y el último, este falta
@@ -73,6 +136,27 @@ export interface GeocercaElegida {
   readonly desde: number | null;
   readonly hasta: number | null;
   readonly bloqueados?: readonly number[];
+  /** El tramo de borde elegido (`C2`), si la zona es un borde: entonces no hay pasillos. */
+  readonly seccion?: string | null;
+  /** Los bordes que ya son enteros de otra zona: no se pueden pulsar. */
+  readonly bordesBloqueados?: readonly string[];
+}
+
+/** El largo por defecto de un rack de un borde vertical (C2), en metros: como en el backend. */
+export const LARGO_DE_RACK_DE_BORDE_VERTICAL = 1.27;
+
+/** Un código de borde libre para sugerir: `C1`, `C2`… el primero que no esté en el plano. */
+export function codigoLibre(usados: readonly string[]): string {
+  const ocupados = new Set(usados.map((c) => c.toUpperCase()));
+  for (let i = 1; ; i++) if (!ocupados.has(`C${i}`)) return `C${i}`;
+}
+
+function seSolapan(
+  a: { x: number; y: number; ancho: number; fondo: number },
+  b: { x: number; y: number; ancho: number; fondo: number }
+): boolean {
+  const casi = 0.01;
+  return a.x < b.x + b.ancho - casi && b.x < a.x + a.ancho - casi && a.y < b.y + b.fondo - casi && b.y < a.y + a.fondo - casi;
 }
 
 /** Una cara de estantería que hay que señalar: la de una caja buscada, o una de sus candidatas. */
@@ -188,6 +272,8 @@ interface Hueco {
   readonly ancho: number;
   readonly fondo: number;
   readonly accion: PlanCanvasAction;
+  /** Lo que ocuparía la pieza si se suelta aquí, cuando es más que el hueco (un borde). */
+  readonly previa?: { x: number; y: number; ancho: number; fondo: number };
 }
 
 /** Un bloque de estantería, reconstruido desde las caras que lo forman. */
@@ -234,7 +320,7 @@ function pasoDeEje(extension: number): number {
     '(document:keydown.escape)': 'cancelar()'
   },
   templateUrl: './plan-canvas.html',
-  styleUrls: ['./plan-canvas.scss', './plan-canvas.recorrido.scss']
+  styleUrls: ['./plan-canvas.scss', './plan-canvas.recorrido.scss', './plan-canvas.borde.scss']
 })
 export class PlanCanvas {
   readonly map = input.required<WarehouseMap>();
@@ -335,9 +421,11 @@ export class PlanCanvas {
       const orden = porCelda.get(clave) ?? 0;
       porCelda.set(clave, orden + 1);
       const total = totales.get(clave) ?? 1;
-      const paso = u.Length / (total + 1);
-      const cx = (m.side === 'left' ? u.CenterX - ancho : u.CenterX) + ancho / 2;
-      const y = u.CenterY - u.Length / 2 + paso * (orden + 1);
+      const c = celdaDe(u, { Side: m.side }, ancho);
+      // Se reparten a lo largo de la celda: en Y en un rack de pie, en X en uno acostado.
+      const enX = c.ancho > c.fondo;
+      const cx = enX ? c.x + (c.ancho / (total + 1)) * (orden + 1) : c.x + c.ancho / 2;
+      const y = enX ? c.y + c.fondo / 2 : c.y + (c.fondo / (total + 1)) * (orden + 1);
       return [{ ...m, cx, cy: this.yDe(y) }];
     });
   });
@@ -411,11 +499,10 @@ export class PlanCanvas {
     return caras.flatMap((c) => {
       const u = porRack.get(c.rackId);
       if (!u) return [];
-      const x = c.side === 'left' ? u.CenterX - ancho : u.CenterX;
-      const y = u.CenterY - u.Length / 2;
+      const celda = celdaDe(u, { Side: c.side }, ancho);
       return [
-        { X: x, Y: y },
-        { X: x + ancho, Y: y + u.Length }
+        { X: celda.x, Y: celda.y },
+        { X: celda.x + celda.ancho, Y: celda.y + celda.fondo }
       ];
     });
   }
@@ -483,6 +570,7 @@ export class PlanCanvas {
     const pieza = this.arrastrando();
     if (pieza === null) return '';
     if (this.huecoActivo() !== null) return 'Suelta para colocarlo';
+    if (pieza === 'borde') return 'Llévalo encima de los .3, debajo de los .1 o junto a un bloque';
     return pieza === 'muro'
       ? 'Llévalo a una zona marcada: junto a un pasillo, arriba o abajo'
       : 'Llévalo a una zona marcada del plano';
@@ -491,7 +579,19 @@ export class PlanCanvas {
 
   // --- el marco de anclas ---------------------------------------------------------------------
 
-  protected readonly plano = computed(() => this.map().Plane);
+  /**
+   * El lienzo. Mientras se arrastra un borde crece por arriba y por abajo lo que ocuparía uno: sus
+   * huecos van fuera de la rejilla, y sin esto quedaban fuera de la vista.
+   */
+  protected readonly plano = computed(() => {
+    const p = this.map().Plane;
+    if (this.arrastrando() !== 'borde') return p;
+    const extra =
+      this.anchoPasillo() +
+      Math.max(this.anchoBloque() / 2, this.racksNuevos() * LARGO_DE_RACK_DE_BORDE_VERTICAL) +
+      this.anchoPasillo();
+    return { ...p, Y: p.Y - extra, Depth: p.Depth + 2 * extra };
+  });
   protected readonly pasillos = computed(() => this.map().Aisles);
   protected readonly muros = computed(() => this.map().Walls ?? []);
   protected readonly sinPasillos = computed(() => this.pasillos().length === 0);
@@ -675,16 +775,62 @@ export class PlanCanvas {
 
   // --- lo que se dibuja -----------------------------------------------------------------------
 
+  /**
+   * Los pasillos y las franjas de los bordes, con su eje. La franja de un borde horizontal corre en X,
+   * así que su eje también.
+   */
   protected readonly pasillosDibujables = computed(() =>
-    this.pasillos().map((a) => ({
-      id: a.AisleId,
-      centro: a.X,
-      x: a.X - a.Width / 2,
-      y: a.Y - a.Length / 2,
-      ancho: a.Width,
-      fondo: a.Length
-    }))
+    this.pasillos().map((a) => {
+      const r = rectanguloDePasillo(a);
+      return {
+        id: a.AisleId,
+        ...r,
+        borde: !!a.Section,
+        eje: vertical(a)
+          ? { x1: a.X, y1: r.y, x2: a.X, y2: r.y + r.fondo }
+          : { x1: r.x, y1: a.Y, x2: r.x + r.ancho, y2: a.Y }
+      };
+    })
   );
+
+  /**
+   * Los tramos de borde: su código junto a la franja y sus dos anclas, `pC2.1` y `pC2.i`, que es
+   * como se nombran en una zona y como las dice el robot. La caja abarca franja y racks: es lo que
+   * se pulsa para editarlo o para elegirlo como zona.
+   */
+  protected readonly bordesDibujados = computed(() => {
+    const medio = this.anchoBloque() / 2;
+    const unidades = this.map().ShelvingUnits;
+    return this.pasillos()
+      .filter((a) => !!a.Section)
+      .map((a) => {
+        const codigo = a.Section as string;
+        const r = rectanguloDePasillo(a);
+        const racks = unidades.filter((u) => u.Faces.some((f) => f.AisleId === a.AisleId));
+        const celdas = racks.map((u) => celdaDe(u, u.Faces[0], medio));
+        const xs = celdas.flatMap((c) => [c.x, c.x + c.ancho]).concat([r.x, r.x + r.ancho]);
+        const ys = celdas.flatMap((c) => [c.y, c.y + c.fondo]).concat([r.y, r.y + r.fondo]);
+        const caja = {
+          x: Math.min(...xs),
+          y: Math.min(...ys),
+          ancho: Math.max(...xs) - Math.min(...xs),
+          fondo: Math.max(...ys) - Math.min(...ys)
+        };
+        return {
+          codigo,
+          racks: racks.length,
+          vertical: vertical(a),
+          caja,
+          centro: { x: a.X, y: a.Y },
+          anclas: a.Anchors.map((p) => ({
+            id: `${codigo}.${codigoDeAncla(p)}`,
+            texto: `p${codigo}.${codigoDeAncla(p).toLowerCase()}`,
+            x: p.X,
+            y: p.Y
+          }))
+        };
+      });
+  });
 
   /**
    * Cada estantería, partida en sus <b>dos celdas</b>.
@@ -701,10 +847,8 @@ export class PlanCanvas {
     return this.map().ShelvingUnits.flatMap((u) =>
       u.Faces.map((f) => ({
         id: `${u.RackId}-${f.Side}`,
-        x: f.Side === 'left' ? u.CenterX - ancho : u.CenterX,
-        y: u.CenterY - u.Length / 2,
-        ancho,
-        fondo: u.Length,
+        ...celdaDe(u, f, ancho),
+        borde: esCaraDeBorde(f),
         huerfana: f.AisleId === null,
         resaltada: this.clavesResaltadas().has(`${u.RackId}-${f.Side}`),
         zona: this.colorDeCara().get(`${u.RackId}-${f.Side}`) ?? null,
@@ -719,7 +863,8 @@ export class PlanCanvas {
 
     const m = this.marco();
 
-    for (const unidad of this.map().ShelvingUnits) {
+    // Los racks de un borde no son de ningún bloque: van fuera de la rejilla.
+    for (const unidad of this.map().ShelvingUnits.filter((u) => !esRackDeBorde(u))) {
       const clave = Math.round(unidad.CenterX * 100);
       const actual = porX.get(clave) ?? { inferior: 0, superior: 0, x: unidad.CenterX };
 
@@ -765,12 +910,24 @@ export class PlanCanvas {
       });
   });
 
+  /**
+   * Lo que ocupa la rejilla en Y: del `.1` al más alto del marco y de sus racks. Es la columna que se
+   * pulsa para editar un bloque; el inventario entero ya no vale, porque incluye los bordes.
+   */
+  protected readonly rejillaY = computed(() => {
+    const deLaRejilla = this.map().ShelvingUnits.filter((u) => !esRackDeBorde(u));
+    const arriba = Math.max(this.marco().total, ...deLaRejilla.map((u) => u.CenterY + u.Length / 2));
+    const abajo = Math.min(0, ...deLaRejilla.map((u) => u.CenterY - u.Length / 2));
+    return { desde: abajo, alto: arriba - abajo };
+  });
+
   protected readonly bloqueSeleccionado = computed(
     () => this.bloques().find((b) => b.id === this.bloqueActivo()) ?? null
   );
 
+  // Las de los bordes van aparte, con su etiqueta (`bordesDibujados`).
   protected readonly anclas = computed(() =>
-    this.pasillos().flatMap((a) =>
+    this.pasillos().filter((a) => !a.Section).flatMap((a) =>
       a.Anchors.map((p) => {
         const codigo = codigoDeAncla(p);
         return {
@@ -842,8 +999,178 @@ export class PlanCanvas {
     if (pieza === null) return [];
     if (pieza === 'muro') return this.huecosDeMuro();
     if (pieza === 'pasillo') return this.huecosDePasillo();
+    if (pieza === 'borde') return this.huecosDeBorde();
     return this.huecosDeBloque();
   });
+
+  /** Lo que ocuparía el borde bajo el cursor, para verlo entero antes de soltarlo. */
+  protected readonly previaActiva = computed(() => {
+    const id = this.huecoActivo();
+    return id === null ? null : (this.huecos().find((h) => h.id === id)?.previa ?? null);
+  });
+
+  // --- tramos de borde (2026-11-26) -----------------------------------------------------------
+
+  /** El código del borde que se va a poner. Vacío: el sugerido. */
+  protected readonly codigoNuevo = signal('');
+  /** Cuántos racks lleva. Un rack acostado es un segmento. */
+  protected readonly racksNuevos = signal(3);
+  /** Cuántos pasillos cubre uno horizontal, contando el primero y el último. */
+  protected readonly pasillosQueCubre = signal(4);
+
+  protected readonly codigoSugerido = computed(() => codigoLibre(this.bordesDibujados().map((b) => b.codigo)));
+  private readonly codigoDelBorde = computed(() => this.codigoNuevo().trim().toUpperCase() || this.codigoSugerido());
+
+  protected ponerCodigoNuevo(valor: string): void {
+    this.codigoNuevo.set(valor);
+  }
+
+  protected ponerRacksNuevos(valor: string): void {
+    const n = Math.round(Number(valor));
+    if (n >= 1 && n <= 40) this.racksNuevos.set(n);
+  }
+
+  protected ponerPasillosQueCubre(valor: string): void {
+    const n = Math.round(Number(valor));
+    if (n >= 2 && n <= 40) this.pasillosQueCubre.set(n);
+  }
+
+  /**
+   * Dónde puede ir un borde nuevo:
+   *
+   * <ul>
+   *   <li><b>En horizontal</b>, encima de los <c>.3</c> o debajo de los <c>.1</c>: un hueco por
+   *     pasillo de arranque, y lo que ocuparía —de ese pasillo a los que cubre— se ve al pasar por
+   *     encima.</li>
+   *   <li><b>En vertical</b>, debajo o encima de un bloque, en la mitad del pasillo hacia el que mira:
+   *     la cara da a la línea de ese pasillo, que es por donde pasa el robot.</li>
+   * </ul>
+   *
+   * <p>No se ofrece donde ya hay un borde. El resto lo revisa el backend al previsualizar.</p>
+   */
+  private huecosDeBorde(): Hueco[] {
+    const numerados = this.pasillos()
+      .filter((a) => a.Number !== null)
+      .sort((a, b) => a.X - b.X);
+    if (numerados.length === 0) return [];
+
+    const m = this.marco();
+    const anchoP = this.anchoPasillo();
+    const medio = this.anchoBloque() / 2;
+    const codigo = this.codigoDelBorde();
+    const segmentos = this.racksNuevos();
+    const ocupado = this.bordesDibujados().map((b) => b.caja);
+    const libre = (r: { x: number; y: number; ancho: number; fondo: number }) => !ocupado.some((c) => seSolapan(c, r));
+    const salida: Hueco[] = [];
+
+    // Horizontal: la franja pegada a la rejilla y la fila de racks más allá.
+    const n = this.pasillosQueCubre();
+    const alto = anchoP + medio;
+    for (let i = 0; i + n - 1 < numerados.length; i++) {
+      const a = numerados[i];
+      const b = numerados[i + n - 1];
+      const rango = { desde: a.Number as number, hasta: b.Number as number };
+      for (const lado of ['sobre', 'bajo'] as const) {
+        const y = lado === 'sobre' ? m.total : -alto;
+        const previa = { x: a.X, y, ancho: b.X - a.X, fondo: alto };
+        if (!libre(previa)) continue;
+        salida.push({
+          id: `borde-${lado}-${rango.desde}`,
+          x: a.X - this.paso() / 2,
+          y,
+          ancho: this.paso(),
+          fondo: alto,
+          previa,
+          accion: { tipo: 'anadir-borde', borde: { codigo, [lado]: rango, segmentos } }
+        });
+      }
+    }
+
+    // Vertical: bajo o sobre un bloque entre dos pasillos, en la mitad que da al pasillo elegido.
+    const largo = segmentos * LARGO_DE_RACK_DE_BORDE_VERTICAL;
+    const conBloque = (c: Columna) =>
+      this.bloques().some((bl) => bl.x + bl.ancho / 2 > c.x && bl.x + bl.ancho / 2 < c.x + c.ancho);
+    for (const c of this.columnas()) {
+      if (typeof c.donde === 'string' || c.deMuro || !conBloque(c)) continue;
+      const par = c.donde as readonly [number, number];
+      for (const lado of ['bajoBloque', 'sobreBloque'] as const) {
+        const y = lado === 'bajoBloque' ? -anchoP - largo : m.total + anchoP;
+        for (const hacia of par) {
+          const x = hacia === par[0] ? c.x : c.x + c.ancho / 2;
+          const previa = { x, y, ancho: c.ancho / 2, fondo: largo };
+          if (!libre(previa)) continue;
+          salida.push({
+            id: `borde-${lado}-${par[0]}-${par[1]}-${hacia}`,
+            x,
+            y,
+            ancho: c.ancho / 2,
+            fondo: largo,
+            previa,
+            accion: {
+              tipo: 'anadir-borde',
+              borde: { codigo, [lado]: [par[0], par[1]], caraHacia: hacia, segmentos }
+            }
+          });
+        }
+      }
+    }
+
+    return salida;
+  }
+
+  /** El borde que se está editando, por su código. */
+  protected readonly bordeActivo = signal<string | null>(null);
+
+  protected readonly bordeSeleccionado = computed(
+    () => this.bordesDibujados().find((b) => b.codigo === this.bordeActivo()) ?? null
+  );
+
+  /**
+   * Lo que se pulsa de cada borde: para editarlo dibujando, o para elegirlo como zona. En modo
+   * geocerca los que ya son de otra zona salen bloqueados.
+   */
+  protected readonly bordesPulsables = computed(() => {
+    const g = this.geocerca();
+    if (g === null && !this.editable()) return [];
+    const bloqueados = new Set(g?.bordesBloqueados ?? []);
+    return this.bordesDibujados().map((b) => ({
+      codigo: b.codigo,
+      caja: b.caja,
+      activo: g === null && b.codigo === this.bordeActivo(),
+      elegido: g !== null && g.seccion === b.codigo,
+      bloqueado: g !== null && bloqueados.has(b.codigo),
+      titulo:
+        g !== null
+          ? `Borde ${b.codigo}${bloqueados.has(b.codigo) ? ' · ya es de otra zona' : ' · pulsa para elegirlo'}`
+          : `Borde ${b.codigo} · ${b.racks} racks — pulsa para editarlo`
+    }));
+  });
+
+  /** Se pulsó un borde en modo geocerca, por su código. */
+  readonly bordePulsado = output<string>();
+
+  protected pulsarBorde(codigo: string, bloqueado: boolean, evento: Event): void {
+    evento.stopPropagation();
+    if (this.geocerca() !== null) {
+      if (!bloqueado) this.bordePulsado.emit(codigo);
+      return;
+    }
+    if (!this.editable() || this.seMovio) return;
+    this.bloqueActivo.set(null);
+    this.bordeActivo.set(this.bordeActivo() === codigo ? null : codigo);
+  }
+
+  protected editarBorde(codigo: string, nuevoCodigo: string, segmentos: number): void {
+    const limpio = nuevoCodigo.trim().toUpperCase();
+    if (!limpio || segmentos < 1) return;
+    this.accion.emit({ tipo: 'editar-borde', codigo, nuevoCodigo: limpio, segmentos });
+    if (limpio !== codigo) this.bordeActivo.set(limpio);
+  }
+
+  protected quitarBorde(codigo: string): void {
+    this.accion.emit({ tipo: 'quitar-borde', codigo });
+    this.bordeActivo.set(null);
+  }
 
   /**
    * Las columnas de la rejilla, de izquierda a derecha: la de antes del primer pasillo, una entre
@@ -1108,6 +1435,7 @@ export class PlanCanvas {
     this.arrastrando.set(pieza);
     this.cursor.set({ x: evento.clientX, y: evento.clientY });
     this.bloqueActivo.set(null);
+    this.bordeActivo.set(null);
   }
 
   protected mover(evento: PointerEvent): void {
@@ -1146,6 +1474,7 @@ export class PlanCanvas {
       return;
     }
     this.bloqueActivo.set(null);
+    this.bordeActivo.set(null);
   }
 
   /**
@@ -1196,6 +1525,7 @@ export class PlanCanvas {
 
   protected seleccionarBloque(id: string): void {
     if (!this.editable() || this.seMovio) return;
+    this.bordeActivo.set(null);
     this.bloqueActivo.set(this.bloqueActivo() === id ? null : id);
   }
 

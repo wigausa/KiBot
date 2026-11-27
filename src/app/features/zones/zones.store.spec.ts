@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 
 import { CompanyStore } from '../../core/company/company.store';
 import { WarehouseMap } from '../warehouse-map/warehouse-map.models';
-import { mapaDePrueba } from './mapa-de-prueba';
+import { mapaConBorde, mapaDePrueba } from './mapa-de-prueba';
 import { ZonesApiService } from './zones-api.service';
 import { ZonesStore } from './zones.store';
 import { ExternalZoneConfig, ManualZone, MapSaveResult, MapSummary, ZonaEnUso, ZoneOption } from './zones.models';
@@ -311,5 +311,69 @@ describe('ZonesStore', () => {
 
     expect(store.carasQueEntran()).toBe(0);
     expect(store.puedeGuardarGeocerca()).toBeFalse();
+  });
+});
+
+describe('ZonesStore con un tramo de borde (2026-11-26)', () => {
+  let store: ZonesStore;
+  let api: ApiFalsa;
+
+  beforeEach(async () => {
+    api = new ApiFalsa();
+    api.mapa = { ...mapaConBorde(), Doors: [] };
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        ZonesStore,
+        { provide: ZonesApiService, useValue: api },
+        { provide: CompanyStore, useValue: { companiaId: signal<number | null>(1) } }
+      ]
+    });
+    store = TestBed.inject(ZonesStore);
+    await store.cargar();
+    await store.elegirPlano('map-1');
+    store.elegirZona(10);
+  });
+
+  it('elegir el borde lo toma entero, de pC1.1 a pC1.i, y se guarda sin bordes excluidos', async () => {
+    store.elegirBorde('C1');
+
+    expect(store.par()?.map((a) => a.etiqueta)).toEqual(['pC1.1', 'pC1.i']);
+    expect(store.carasQueEntran()).toBe(2);
+    expect(store.bordes()).toBeNull();
+    expect(store.puedeGuardarGeocerca()).toBeTrue();
+
+    await store.guardarGeocerca();
+    const zona = api.guardados[0].Zones?.find((z) => z.IdZone === 10);
+    expect(zona?.Points).toEqual([{ X: 0, Y: 19.3 }, { X: 7.12, Y: 19.3 }]);
+    expect(zona?.ExcludeFirstEdge).toBeFalse();
+    expect(zona?.ExcludeLastEdge).toBeFalse();
+  });
+
+  it('elegir un pasillo suelta el borde, y elegir el borde suelta los pasillos', () => {
+    store.elegirPasillo(1);
+    store.elegirBorde('C1');
+    expect(store.desde()).toBeNull();
+    expect(store.seccion()).toBe('C1');
+
+    store.elegirPasillo(2);
+    expect(store.seccion()).toBeNull();
+    expect(store.desde()).toBe(2);
+    expect(store.tramo()).toBe('todo');
+  });
+
+  it('una zona que ya es el borde se abre con el borde elegido y sale en la lista como borde', async () => {
+    api.mapa.Zones = [{ IdZone: 20, Name: 'Sala', Shape: 'rect', Points: [{ X: 0, Y: 19.3 }, { X: 7.12, Y: 19.3 }] }];
+    await store.elegirPlano('map-1');
+    store.elegirZona(20);
+
+    expect(store.seccion()).toBe('C1');
+    expect(store.geocercasDelPlano()[0].anclas).toBe('Borde C1 · pC1.1 → pC1.i');
+
+    // Para otra zona, ese borde ya está ocupado.
+    store.elegirZona(10);
+    expect(store.bordesBloqueados()).toEqual(['C1']);
+    store.elegirBorde('C1');
+    expect(store.seccion()).toBeNull();
   });
 });

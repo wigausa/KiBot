@@ -52,7 +52,39 @@ export interface WarehousePlan {
    */
   muroNorte?: boolean;
   muroSur?: boolean;
+
+  /**
+   * Los **tramos de borde** (2026-11-26): racks acostados, de una sola cara, contra un muro y fuera
+   * de la rejilla. Cada uno es un pasillo con código en vez de número (`C2`, `C1A`).
+   */
+  bordes?: PlanBorde[];
 }
+
+/**
+ * Un tramo de borde, colocado por la rejilla con **una sola** de estas posiciones:
+ *
+ * - `sobre` / `bajo`: en horizontal, más allá de los `.3` o de los `.1` de un rango de pasillos;
+ * - `sobreBloque` / `bajoBloque`: en vertical, junto al bloque entre dos pasillos, con la cara hacia
+ *   `caraHacia`.
+ *
+ * El segmento 1 está siempre en el `.1`: en horizontal en `desde`; en vertical, lejos de la rejilla.
+ */
+export interface PlanBorde {
+  codigo: string;
+  sobre?: PlanRangoDePasillos;
+  bajo?: PlanRangoDePasillos;
+  sobreBloque?: [number, number];
+  bajoBloque?: [number, number];
+  caraHacia?: number;
+  segmentos: number;
+  largoSegmento?: number;
+  separacion?: number;
+  fondo?: number;
+  inicio?: 'desde' | 'hasta';
+}
+
+/** El tramo de las caras de un borde. */
+export const TRAMO_BORDE = 'BORDE';
 
 /**
  * Un muro de columna. Sin `tramos` corre por los dos, cortado en la transversal; `completo` corre
@@ -241,6 +273,8 @@ export interface WarehouseAisle {
   Name: string;
   /** El número impreso en el plano. Es con lo que el operario nombra el sitio. */
   Number: number | null;
+  /** El código de un tramo de borde (`C2`) cuando no tiene número. Sus anclas son `.1` e `.I`. */
+  Section?: string | null;
   X: number;
   Y: number;
   Length: number;
@@ -282,6 +316,12 @@ export interface WarehouseShelvingUnit {
   Slots: number;
   CenterX: number;
   CenterY: number;
+  /**
+   * `0` (o ausente) corre a lo largo de Y, como los de la rejilla; `90` corre a lo largo de X: un
+   * rack acostado de un borde horizontal. En horizontal, `left` es la cara de menor Y.
+   */
+  Rotation?: number;
+  /** Dos caras; una sola en un rack de borde (la otra da al muro). */
   Faces: WarehouseRackFace[];
 }
 

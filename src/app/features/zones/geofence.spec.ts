@@ -1,8 +1,10 @@
-import { mapaDePrueba as mapa } from './mapa-de-prueba';
+import { mapaConBorde, mapaDePrueba as mapa } from './mapa-de-prueba';
 import {
   anclasDe,
   anclasDeLaGeocerca,
+  anclasDelBorde,
   anclasDelMapa,
+  bordesBloqueados,
   carasDeLaZona,
   carasDelSpan,
   carasDentro,
@@ -13,6 +15,7 @@ import {
   pasillosBloqueados,
   racksDentro,
   sePisan,
+  spanDeBorde,
   spanDeLaZona,
   tramoDelPar
 } from './geofence';
@@ -228,5 +231,47 @@ describe('zonas por pasillo (2026-11-19)', () => {
 
     expect([...ocupadas.keys()]).toEqual(['P1-P2-inf|right']);
     expect(pasillosBloqueados(m, ocupadas, 'inf')).toEqual([]);
+  });
+});
+
+describe('tramos de borde (2026-11-26)', () => {
+  it('las anclas de un borde van detrás de las de los pasillos y se escriben pC1.1 y pC1.i', () => {
+    const anclas = anclasDelMapa(mapaConBorde());
+    expect(anclas.slice(-2).map((a) => a.etiqueta)).toEqual(['pC1.1', 'pC1.i']);
+    expect(anclas.slice(-2).every((a) => a.seccion === 'C1')).toBeTrue();
+    expect(anclasDelBorde(anclas, 'C1')?.map((a) => a.codigo)).toEqual(['1', 'I']);
+  });
+
+  it('elegir pasillos no toma nunca un ancla de borde', () => {
+    const par = anclasDe(anclasDelMapa(mapaConBorde()), 1, 3, 'inf');
+    expect(par?.map((a) => a.etiqueta)).toEqual(['P1.1', 'P3.I']);
+  });
+
+  it('una zona de borde son todas las caras del borde, y solo esas', () => {
+    const caras = carasDelSpan(mapaConBorde(), spanDeBorde('C1'));
+    expect(caras.map((c) => c.rackId).sort()).toEqual(['C1-01', 'C1-02']);
+  });
+
+  it('una geocerca guardada de pC1.1 a pC1.i se lee como el borde entero', () => {
+    const m = mapaConBorde();
+    const zona = { IdZone: 1, Name: 'C1', Shape: 'rect', Points: [{ X: 0, Y: 19.3 }, { X: 7.12, Y: 19.3 }] };
+    const anclas = anclasDelMapa(m);
+    expect(spanDeLaZona(anclas, zona)).toEqual(spanDeBorde('C1'));
+    expect(anclasDeLaGeocerca(anclas, zona)?.map((a) => a.etiqueta)).toEqual(['pC1.1', 'pC1.i']);
+    expect(carasDeLaZona(m, anclas, zona).length).toBe(2);
+  });
+
+  it('una geocerca que mezcla un borde con un pasillo no es una zona del robot', () => {
+    const anclas = anclasDelMapa(mapaConBorde());
+    // De P1.3 (0, 18.5) a pC1.i (7.12, 19.3).
+    const zona = { IdZone: 1, Name: 'X', Shape: 'rect', Points: [{ X: 0, Y: 18.5 }, { X: 7.12, Y: 19.3 }] };
+    expect(spanDeLaZona(anclas, zona)).toBeNull();
+  });
+
+  it('un borde con todas sus caras en otra zona sale bloqueado', () => {
+    const m = mapaConBorde([{ IdZone: 5, Name: 'C1', Shape: 'rect', Points: [{ X: 0, Y: 19.3 }, { X: 7.12, Y: 19.3 }] }]);
+    const ocupadas = carasOcupadas(m, anclasDelMapa(m), null);
+    expect(bordesBloqueados(m, ocupadas)).toEqual(['C1']);
+    expect(bordesBloqueados(m, carasOcupadas(m, anclasDelMapa(m), 5))).toEqual([]);
   });
 });

@@ -9,13 +9,16 @@ import {
   Ancla,
   anclasDe,
   anclasDeLaGeocerca,
+  anclasDelBorde,
   anclasDelMapa,
+  bordesBloqueados as bordesBloqueadosDe,
   carasDeLaZona,
   carasDelSpan,
   carasOcupadas,
   geocercaEntre,
   pasillosBloqueados as bloqueadosDe,
   SpanDeZona,
+  spanDeBorde,
   spanDeLaZona,
   TRAMO_SIN_ANCLAS,
   TramoDeZona
@@ -111,6 +114,11 @@ export class ZonesStore {
   /** El último; igual al primero en una zona de un solo pasillo. */
   readonly hasta = signal<number | null>(null);
   readonly tramo = signal<TramoDeZona>('todo');
+  /**
+   * El tramo de borde elegido (`C2`), si la zona es un borde (2026-11-26). Un borde va solo en su
+   * zona: elegirlo olvida los pasillos, y elegir un pasillo lo olvida a él.
+   */
+  readonly seccion = signal<string | null>(null);
   /** El pasillo bajo el cursor en el lienzo, para la vista previa antes del segundo clic. */
   readonly sobre = signal<number | null>(null);
   /**
@@ -179,7 +187,9 @@ export class ZonesStore {
         color: colores.get(z.IdZone) ?? null,
         fija: this._enUso().has(z.IdZone),
         nombre: this.nombreDeZona(z.IdZone) ?? z.Name,
-        anclas: par ? `${par[0].etiqueta} → ${par[1].etiqueta}` : 'dibujada a mano',
+        anclas: par
+          ? `${par[0].seccion ? `Borde ${par[0].seccion} · ` : ''}${par[0].etiqueta} → ${par[1].etiqueta}`
+          : 'dibujada a mano',
         bordes: textoDeBordes(spanDeLaZona(this.anclas(), z)),
         caras: carasDeLaZona(m, this.anclas(), z).length
       };
@@ -188,9 +198,31 @@ export class ZonesStore {
 
   /** Las dos anclas que se guardan, sacadas de los pasillos y el tramo elegidos. */
   readonly par = computed<[Ancla, Ancla] | null>(() => {
+    const s = this.seccion();
+    if (s !== null) return anclasDelBorde(this.anclas(), s);
     const d = this.desde();
     const h = this.hasta();
     return d !== null && h !== null ? anclasDe(this.anclas(), d, h, this.tramo()) : null;
+  });
+
+  /** Si ya hay algo elegido: los dos pasillos, o un borde. */
+  readonly hayEleccion = computed(() => this.seccion() !== null || (this.desde() !== null && this.hasta() !== null));
+
+  /** Los tramos de borde del plano, para elegirlos también desde una lista. */
+  readonly bordesDelPlano = computed(() => {
+    const m = this.mapaListo();
+    if (!m) return [];
+    const bloqueados = new Set(this.bordesBloqueados());
+    return m.Aisles.filter((a) => a.Number === null && !!a.Section).map((a) => ({
+      codigo: a.Section as string,
+      bloqueado: bloqueados.has(a.Section as string)
+    }));
+  });
+
+  /** Los bordes con todas sus caras en otra zona. */
+  readonly bordesBloqueados = computed(() => {
+    const m = this.mapaListo();
+    return m ? bordesBloqueadosDe(m, this.ocupadas()) : [];
   });
 
   /** El rectángulo que dibujan las dos anclas elegidas. */
@@ -203,9 +235,7 @@ export class ZonesStore {
    * Los pasillos elegidos no tienen las anclas de ese tramo en este plano (un pasillo sin tramo
    * superior, por ejemplo): el robot no sabría recorrer la zona.
    */
-  readonly parInvalido = computed(
-    () => this.desde() !== null && this.hasta() !== null && this.par() === null
-  );
+  readonly parInvalido = computed(() => this.hayEleccion() && this.par() === null);
 
   /**
    * Las caras que ya son de otra zona (2026-11-23: por cara). Una cara solo puede ser de una zona.
@@ -223,6 +253,8 @@ export class ZonesStore {
 
   /** Lo elegido, con el último pasillo provisional (el que está bajo el cursor) mientras falta. */
   private readonly spanElegido = computed<SpanDeZona | null>(() => {
+    const s = this.seccion();
+    if (s !== null) return spanDeBorde(s);
     const d = this.desde();
     // Con el primero elegido, el pasillo bajo el cursor enseña lo que entraría antes del segundo clic.
     const h = this.hasta() ?? (d !== null ? (this.sobre() ?? d) : null);
@@ -238,7 +270,8 @@ export class ZonesStore {
   readonly bordes = computed(() => {
     const d = this.desde();
     const h = this.hasta();
-    if (d === null || h === null) return null;
+    // Un tramo de borde no tiene bloques vecinos: entra entero.
+    if (d === null || h === null || this.seccion() !== null) return null;
     const [lo, hi] = [Math.min(d, h), Math.max(d, h)];
     return {
       primero: { pasillo: lo, lado: 'B', bloque: `${lo - 1}-${lo}` },
@@ -257,14 +290,12 @@ export class ZonesStore {
   });
 
   /** Cuántas caras entrarían en la zona con lo elegido. */
-  readonly carasQueEntran = computed(() =>
-    this.desde() !== null && this.hasta() !== null ? this.resaltadas().length : 0
-  );
+  readonly carasQueEntran = computed(() => (this.hayEleccion() ? this.resaltadas().length : 0));
 
   /** Las zonas que ya tienen alguna de las caras elegidas. El backend no dejaría guardarla. */
   readonly pisa = computed(() => {
     const m = this.mapaListo();
-    if (!m || this.desde() === null || this.hasta() === null) return [];
+    if (!m || !this.hayEleccion()) return [];
     const ocupadas = this.ocupadas();
     const ids = new Set(
       this.resaltadas()
@@ -290,6 +321,13 @@ export class ZonesStore {
    */
   elegirPasillo(numero: number): void {
     if (this.pasillosBloqueados().includes(numero)) return;
+    if (this.seccion() !== null) {
+      // Se pasa de un borde a pasillos: se empieza de cero con ellos.
+      this.seccion.set(null);
+      this.desde.set(null);
+      this.hasta.set(null);
+      if (this.tramo() === 'borde') this.tramo.set('todo');
+    }
     if (this.desde() === null || this.hasta() !== null) {
       this.desde.set(numero);
       this.hasta.set(null);
@@ -299,14 +337,33 @@ export class ZonesStore {
     this._guardado.set(OCIOSO);
   }
 
+  /**
+   * Un tramo de borde como zona, pulsándolo en el plano o en la lista: entra entero, de su .1 a su .i.
+   * Pulsar el mismo otra vez lo suelta.
+   */
+  elegirBorde(codigo: string): void {
+    if (this.bordesBloqueados().includes(codigo)) return;
+    const mismo = this.seccion() === codigo;
+    this.seccion.set(mismo ? null : codigo);
+    this.desde.set(null);
+    this.hasta.set(null);
+    this.tramo.set(mismo ? 'todo' : 'borde');
+    this.incluirPrimero.set(true);
+    this.incluirUltimo.set(true);
+    this._guardado.set(OCIOSO);
+  }
+
   /** Cambia el tramo. Lo elegido se queda: se ve al momento qué caras entran en el otro tramo. */
   elegirTramo(tramo: TramoDeZona): void {
+    if (this.seccion() !== null) this.seccion.set(null);
     this.tramo.set(tramo);
     this._guardado.set(OCIOSO);
   }
 
   /** «Empezar de nuevo»: olvida los pasillos elegidos y sus bordes, no la zona. */
   borrarPasillos(): void {
+    this.seccion.set(null);
+    if (this.tramo() === 'borde') this.tramo.set('todo');
     this.desde.set(null);
     this.hasta.set(null);
     this.incluirPrimero.set(true);
@@ -561,8 +618,9 @@ export class ZonesStore {
     this._guardado.set(OCIOSO);
     const actual = this.geocercaActual();
     const span = actual ? spanDeLaZona(this.anclas(), actual) : null;
-    this.desde.set(span?.desde ?? null);
-    this.hasta.set(span?.hasta ?? null);
+    this.seccion.set(span?.seccion ?? null);
+    this.desde.set(span?.seccion ? null : (span?.desde ?? null));
+    this.hasta.set(span?.seccion ? null : (span?.hasta ?? null));
     this.tramo.set(span?.tramo ?? 'todo');
     this.incluirPrimero.set(!span?.sinPrimero);
     this.incluirUltimo.set(!span?.sinUltimo);
@@ -576,6 +634,7 @@ export class ZonesStore {
 
   limpiarGeocerca(): void {
     this.zonaId.set(null);
+    this.seccion.set(null);
     this.desde.set(null);
     this.hasta.set(null);
     this.sobre.set(null);
@@ -606,8 +665,9 @@ export class ZonesStore {
       Name: this.nombreDeZona(id) ?? `Zona ${id}`,
       Shape: 'rect',
       Points: puntos.map((p) => ({ X: p.X, Y: p.Y })),
-      ExcludeFirstEdge: !this.incluirPrimero(),
-      ExcludeLastEdge: !this.incluirUltimo()
+      // Un borde entra entero: no tiene bloques vecinos que dejar fuera.
+      ExcludeFirstEdge: this.seccion() === null && !this.incluirPrimero(),
+      ExcludeLastEdge: this.seccion() === null && !this.incluirUltimo()
     };
     const zonas = (mapa.Zones ?? []).filter((z) => z.IdZone !== id);
 
@@ -631,7 +691,7 @@ export class ZonesStore {
 
 /** «sin el lado B del 22», para la lista de geocercas; vacío si entran los dos bordes. */
 export function textoDeBordes(span: SpanDeZona | null): string {
-  if (!span) return '';
+  if (!span || span.seccion) return '';
   const [lo, hi] = [Math.min(span.desde, span.hasta), Math.max(span.desde, span.hasta)];
   const fuera = [
     ...(span.sinPrimero ? [`el lado B del ${lo}`] : []),

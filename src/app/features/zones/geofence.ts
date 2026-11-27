@@ -23,10 +23,15 @@ import { codigoDeAncla, WarehouseMap, WarehouseMapZone } from '../warehouse-map/
  * <p>Todo aquí es puro: lo que se guarda y lo que se enseña salen de las mismas cuentas.</p>
  */
 
-/** Un ancla del plano: <c>P12.1</c> es el extremo inferior del pasillo 12. */
+/**
+ * Un ancla del plano: <c>P12.1</c> es el extremo inferior del pasillo 12. Las de un tramo de borde
+ * (2026-11-26) llevan su código en `seccion`, se escriben <c>pC2.1</c> y <c>pC2.i</c>, y su `pasillo`
+ * es 0: no tienen número.
+ */
 export interface Ancla {
   readonly etiqueta: string;
   readonly pasillo: number;
+  readonly seccion?: string;
   /** Orden a lo largo del pasillo, de abajo arriba. */
   readonly ordinal: number;
   /** `1`, `I`, `S` o `3` (o `2` en un plano viejo). */
@@ -57,9 +62,12 @@ export function geocercaValida(a: Pick<Ancla, 'codigo'>, b: Pick<Ancla, 'codigo'
   return PARES_VALIDOS.has(par);
 }
 
-/** Las anclas de los pasillos con número, ordenadas por pasillo y luego por ordinal. */
+/**
+ * Las anclas de los pasillos con número, ordenadas por pasillo y luego por ordinal; detrás, las de los
+ * tramos de borde, por su código.
+ */
 export function anclasDelMapa(mapa: WarehouseMap): Ancla[] {
-  return mapa.Aisles.filter((a) => a.Number !== null)
+  const numeradas = mapa.Aisles.filter((a) => a.Number !== null)
     .flatMap((a) =>
       a.Anchors.map((p) => ({
         etiqueta: `P${a.Number}.${codigoDeAncla(p)}`,
@@ -71,6 +79,29 @@ export function anclasDelMapa(mapa: WarehouseMap): Ancla[] {
       }))
     )
     .sort((a, b) => a.pasillo - b.pasillo || a.ordinal - b.ordinal);
+
+  const deBordes = mapa.Aisles.filter((a) => a.Number === null && !!a.Section)
+    .flatMap((a) =>
+      a.Anchors.map((p) => ({
+        etiqueta: `p${a.Section}.${codigoDeAncla(p).toLowerCase()}`,
+        pasillo: 0,
+        seccion: a.Section as string,
+        ordinal: p.Ordinal,
+        codigo: codigoDeAncla(p),
+        x: p.X,
+        y: p.Y
+      }))
+    )
+    .sort((a, b) => a.seccion.localeCompare(b.seccion) || a.ordinal - b.ordinal);
+
+  return [...numeradas, ...deBordes];
+}
+
+/** Las dos anclas de un tramo de borde, su `.1` y su `.i`, o nulo si el plano no las tiene. */
+export function anclasDelBorde(anclas: readonly Ancla[], seccion: string): [Ancla, Ancla] | null {
+  const a = anclas.find((x) => x.seccion === seccion && x.codigo.toUpperCase() === '1');
+  const b = anclas.find((x) => x.seccion === seccion && x.codigo.toUpperCase() === 'I');
+  return a && b ? [a, b] : null;
 }
 
 /** El rectángulo de dos anclas, como lo guarda el mapa: esquina mínima y esquina máxima. */
@@ -132,7 +163,7 @@ export function anclasDeLaGeocerca(anclas: readonly Ancla[], zona: WarehouseMapZ
       const g = caja(geocercaEntre(a, b));
       if (igual(g.minX, c.minX) && igual(g.minY, c.minY) && igual(g.maxX, c.maxX) && igual(g.maxY, c.maxY)) {
         // La de menor pasillo y ordinal primero: así se lee de izquierda a derecha y de abajo arriba.
-        return a.pasillo < b.pasillo || (a.pasillo === b.pasillo && a.ordinal <= b.ordinal) ? [a, b] : [b, a];
+        return anclas.indexOf(a) <= anclas.indexOf(b) ? [a, b] : [b, a];
       }
     }
   }
@@ -141,8 +172,11 @@ export function anclasDeLaGeocerca(anclas: readonly Ancla[], zona: WarehouseMapZ
 
 // --- zonas por pasillo (2026-11-19) -------------------------------------------------------------
 
-/** El tramo de una zona: el de abajo, el de arriba o el pasillo completo. */
-export type TramoDeZona = 'inf' | 'sup' | 'todo';
+/**
+ * El tramo de una zona: el de abajo, el de arriba o el pasillo completo. `borde` es una zona que es
+ * un tramo de borde entero (2026-11-26): un borde va solo en su zona.
+ */
+export type TramoDeZona = 'inf' | 'sup' | 'todo' | 'borde';
 
 /** Lo que cubre una geocerca dicho como lo recorre el robot. */
 export interface SpanDeZona {
@@ -153,6 +187,13 @@ export interface SpanDeZona {
   readonly sinPrimero?: boolean;
   /** Sin el lado A del último pasillo (la cara del bloque de después). */
   readonly sinUltimo?: boolean;
+  /** El código del borde, si la zona es un borde: entonces `desde` y `hasta` no cuentan. */
+  readonly seccion?: string;
+}
+
+/** Lo que cubre una zona que es un tramo de borde entero. */
+export function spanDeBorde(seccion: string): SpanDeZona {
+  return { desde: 0, hasta: 0, tramo: 'borde', seccion };
 }
 
 /**
@@ -168,14 +209,16 @@ export function esBordeExcluido(span: SpanDeZona, pasillo: number, lado: string 
 const CODIGOS_DEL_TRAMO: Record<TramoDeZona, readonly [string, string]> = {
   inf: ['1', 'I'],
   sup: ['S', '3'],
-  todo: ['1', '3']
+  todo: ['1', '3'],
+  borde: ['1', 'I']
 };
 
 /** Los tramos de las caras (`Tramo` de la cara) que cubre cada tramo de zona. */
 const TRAMOS_DE_CARA: Record<TramoDeZona, readonly string[]> = {
   inf: ['INFERIOR'],
   sup: ['SUPERIOR'],
-  todo: ['INFERIOR', 'SUPERIOR']
+  todo: ['INFERIOR', 'SUPERIOR'],
+  borde: ['BORDE']
 };
 
 /** El tramo de un par de anclas, o nulo si el robot no lo sabe recorrer. */
@@ -187,6 +230,10 @@ export function tramoDelPar(a: Pick<Ancla, 'codigo'>, b: Pick<Ancla, 'codigo'>):
 /** Los pasillos y el tramo de una geocerca guardada, o nulo si no sale de dos anclas. */
 export function spanDeLaZona(anclas: readonly Ancla[], zona: WarehouseMapZone): SpanDeZona | null {
   const par = anclasDeLaGeocerca(anclas, zona);
+  // Un borde solo de su .1 a su .i; mezclado con otra cosa no es una zona que el robot recorra.
+  if (par && (par[0].seccion || par[1].seccion)) {
+    return par[0].seccion === par[1].seccion && tramoDelPar(par[0], par[1]) === 'inf' ? spanDeBorde(par[0].seccion!) : null;
+  }
   const tramo = par ? tramoDelPar(par[0], par[1]) : null;
   return par && tramo
     ? {
@@ -207,8 +254,8 @@ export function anclasDe(
   tramo: TramoDeZona
 ): [Ancla, Ancla] | null {
   const [abajo, arriba] = CODIGOS_DEL_TRAMO[tramo];
-  const a = anclas.find((x) => x.pasillo === Math.min(desde, hasta) && x.codigo.toUpperCase() === abajo);
-  const b = anclas.find((x) => x.pasillo === Math.max(desde, hasta) && x.codigo.toUpperCase() === arriba);
+  const a = anclas.find((x) => !x.seccion && x.pasillo === Math.min(desde, hasta) && x.codigo.toUpperCase() === abajo);
+  const b = anclas.find((x) => !x.seccion && x.pasillo === Math.max(desde, hasta) && x.codigo.toUpperCase() === arriba);
   return a && b ? [a, b] : null;
 }
 
@@ -221,6 +268,12 @@ function numerosDePasillo(mapa: WarehouseMap): Map<string, number> {
 
 /** Las caras que dan a esos pasillos en ese tramo, sin los bordes que la zona deja fuera. */
 export function carasDelSpan(mapa: WarehouseMap, span: SpanDeZona): CaraResaltada[] {
+  if (span.seccion) {
+    const ids = new Set(mapa.Aisles.filter((a) => a.Section === span.seccion).map((a) => a.AisleId));
+    return mapa.ShelvingUnits.flatMap((u) =>
+      u.Faces.filter((f) => f.AisleId !== null && ids.has(f.AisleId)).map((f) => ({ rackId: u.RackId, side: f.Side }))
+    );
+  }
   const numeros = numerosDePasillo(mapa);
   const tramos = TRAMOS_DE_CARA[span.tramo];
   const [lo, hi] = [Math.min(span.desde, span.hasta), Math.max(span.desde, span.hasta)];
@@ -286,4 +339,14 @@ export function pasillosBloqueados(
     }
   }
   return [...libres].filter(([, libre]) => !libre).map(([n]) => n);
+}
+
+/** Los tramos de borde con todas sus caras ya en otra zona: no se pueden elegir. */
+export function bordesBloqueados(mapa: WarehouseMap, ocupadas: ReadonlyMap<string, number>): string[] {
+  return mapa.Aisles.filter((a) => a.Number === null && !!a.Section)
+    .map((a) => a.Section as string)
+    .filter((s) => {
+      const caras = carasDelSpan(mapa, spanDeBorde(s));
+      return caras.length > 0 && caras.every((c) => ocupadas.has(`${c.rackId}|${c.side}`));
+    });
 }

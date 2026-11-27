@@ -1,0 +1,100 @@
+// Los tramos de borde (2026-11-26): racks acostados de una cara contra un muro, fuera de la
+// rejilla. Se distinguen de un bloque por la franja rayada y por llevar su código y sus anclas.
+
+.calle--borde .calle__calzada {
+  fill: color-mix(in srgb, var(--kibot-fg) 14%, var(--kibot-surface));
+}
+
+.celda--borde {
+  stroke-dasharray: none;
+}
+
+.ancla--borde {
+  fill: var(--kibot-accent-strong);
+}
+
+.borde__ancla,
+.borde__codigo {
+  fill: var(--kibot-fg);
+  stroke: var(--kibot-page);
+  pointer-events: none;
+}
+
+.borde__ancla {
+  font-weight: var(--kibot-font-weight-regular);
+}
+
+.borde__codigo {
+  font-weight: var(--kibot-font-weight-bold);
+}
+
+// El borde que se pulsa: para editarlo dibujando, o para elegirlo como zona.
+.borde-pulsable {
+  fill: transparent;
+  stroke: transparent;
+  cursor: pointer;
+
+  &:hover {
+    stroke: var(--kibot-accent-strong);
+  }
+}
+
+.borde-pulsable--activo,
+.borde-pulsable--elegido {
+  fill: color-mix(in srgb, var(--kibot-accent) 18%, transparent);
+  stroke: var(--kibot-accent-strong);
+}
+
+.borde-pulsable--bloqueado {
+  cursor: not-allowed;
+  fill: color-mix(in srgb, var(--kibot-fg) 12%, transparent);
+
+  &:hover {
+    stroke: transparent;
+  }
+}
+
+.borde-pulsable:focus-visible {
+  outline: none;
+  stroke: var(--kibot-accent-strong);
+}
+
+// Lo que ocuparía el borde bajo el cursor antes de soltarlo.
+.hueco-previa {
+  fill: var(--kibot-accent);
+  fill-opacity: 0.25;
+  stroke: var(--kibot-accent-strong);
+  pointer-events: none;
+}
+
+.figura__celda--borde {
+  fill: var(--kibot-accent);
+}
+
+.borde-opciones {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.borde-opciones__campo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kibot-spacing-1);
+  color: var(--kibot-fg-muted);
+  font-size: var(--kibot-font-size-caption);
+
+  input {
+    width: 4.5rem;
+    padding: var(--kibot-spacing-1) var(--kibot-spacing-2);
+    border: var(--kibot-stroke-0) solid var(--kibot-line);
+    border-radius: var(--kibot-radius-6);
+    background: var(--kibot-surface);
+    color: var(--kibot-fg);
+    font: inherit;
+  }
+
+  input:focus-visible {
+    outline: 2px solid var(--kibot-accent-strong);
+    outline-offset: 1px;
+  }
+}
