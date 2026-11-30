@@ -8,10 +8,10 @@
         aria-label="Mostrar u ocultar los nombres de los módulos"
         (click)="toggleSidebar()"
       >
+        <!-- El símbolo y, desplegado, el nombre de la aplicación: es KiBot, no Witag. -->
+        <witag-logo variant="icon" tone="on-brand" [width]="40" alt="" />
         @if (expanded()) {
-          <witag-logo variant="full" tone="on-brand" [width]="132" alt="Witag" />
-        } @else {
-          <witag-logo variant="icon" tone="on-brand" [width]="40" alt="Witag" />
+          <span class="brand__nombre">KiBot</span>
         }
       </button>
     </div>

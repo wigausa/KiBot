@@ -638,4 +638,141 @@ describe('PlanCanvas', () => {
       expect(lineas[1].classList).toContain('tramo-recorrido--recorriendo');
     });
   });
+
+  describe('tramos de borde (2026-11-26)', () => {
+    /** El mapa de siempre con un borde C1 encima de los .3, de P1 a P2: dos racks acostados. */
+    function conBorde(): WarehouseMap {
+      const m = mapa();
+      const largo = 2.6 / 2;
+      return {
+        ...m,
+        Aisles: [
+          ...m.Aisles,
+          {
+            AisleId: 'C1', Name: 'Borde C1', Number: null, Section: 'C1',
+            X: 2.3, Y: 6, Length: 2.6, Width: 1.6, Rotation: 0,
+            Anchors: [
+              { Ordinal: 1, Code: '1', X: 1, Y: 6 },
+              { Ordinal: 2, Code: 'I', X: 3.6, Y: 6 }
+            ]
+          }
+        ],
+        ShelvingUnits: [
+          ...m.ShelvingUnits,
+          ...[1, 2].map((s) => ({
+            RackId: `C1-0${s}`, Name: '', Length: largo, Levels: 4, Slots: 1,
+            CenterX: 1 + (s - 0.5) * largo, CenterY: 7.05, Rotation: 90,
+            Faces: [{ Side: 'left', X: 1 + (s - 0.5) * largo, Y: 6.8, AisleId: 'C1', GridSide: 'A', Tramo: 'BORDE', Segment: s }]
+          }))
+        ]
+      };
+    }
+
+    const lienzo = () => fixture.componentInstance as unknown as Record<string, () => unknown>;
+
+    it('dibuja el borde: una celda por rack acostado, su código y sus anclas pC1.1 y pC1.i', async () => {
+      fixture.componentRef.setInput('map', conBorde());
+      await fixture.whenStable();
+
+      const celdas = [...svg.querySelectorAll('rect.celda--borde')];
+      expect(celdas.length).toBe(2);
+      // Acostado: corre en X (1,3 m) y su fondo es medio bloque (0,5 m).
+      expect(Number(celdas[0].getAttribute('width'))).toBeCloseTo(1.3, 6);
+      expect(Number(celdas[0].getAttribute('height'))).toBeCloseTo(0.5, 6);
+
+      expect(svg.querySelector('text.borde__codigo')?.textContent?.trim()).toBe('C1');
+      expect([...svg.querySelectorAll('text.borde__ancla')].map((t) => t.textContent?.trim())).toEqual(['pC1.1', 'pC1.i']);
+    });
+
+    it('los racks de un borde no forman un bloque, y la franja se dibuja en horizontal', async () => {
+      fixture.componentRef.setInput('map', conBorde());
+      await fixture.whenStable();
+
+      expect(svg.querySelectorAll('rect.bloque-zona').length).toBe(1);
+      const franja = svg.querySelectorAll('g.calle--borde rect.calle__calzada')[0];
+      expect(Number(franja.getAttribute('width'))).toBeCloseTo(2.6, 6);
+      expect(Number(franja.getAttribute('height'))).toBeCloseTo(1.6, 6);
+    });
+
+    it('arrastrar un borde ofrece la mitad de cada bloque, abajo y arriba, y en horizontal si caben los pasillos', async () => {
+      boton('Tramo de borde').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      await fixture.whenStable();
+
+      // Un bloque, dos mitades, dos extremos. En horizontal hacen falta 4 pasillos y hay 2.
+      expect(svg.querySelectorAll('g.hueco').length).toBe(4);
+
+      const huecos = lienzo()['huecos']() as { id: string; accion: PlanCanvasAction }[];
+      expect(huecos.find((h) => h.id === 'borde-bajoBloque-1-2-2')?.accion).toEqual({
+        tipo: 'anadir-borde',
+        borde: { codigo: 'C1', bajoBloque: [1, 2], caraHacia: 2, segmentos: 3 }
+      });
+    });
+
+    it('con el número de pasillos que cubre, también ofrece los dos lados en horizontal', async () => {
+      (lienzo()['ponerPasillosQueCubre'] as unknown as (v: string) => void)('2');
+      (lienzo()['ponerCodigoNuevo'] as unknown as (v: string) => void)('c1a');
+      boton('Tramo de borde').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      await fixture.whenStable();
+
+      const huecos = lienzo()['huecos']() as { id: string; accion: PlanCanvasAction }[];
+      expect(huecos.length).toBe(6);
+      expect(huecos.find((h) => h.id === 'borde-sobre-1')?.accion).toEqual({
+        tipo: 'anadir-borde',
+        borde: { codigo: 'C1A', sobre: { desde: 1, hasta: 2 }, segmentos: 3 }
+      });
+    });
+
+    it('donde ya hay un borde no se ofrece otro', async () => {
+      fixture.componentRef.setInput('map', conBorde());
+      await fixture.whenStable();
+      boton('Tramo de borde').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      await fixture.whenStable();
+
+      const ids = (lienzo()['huecos']() as { id: string }[]).map((h) => h.id);
+      expect(ids.some((id) => id.startsWith('borde-sobreBloque'))).toBeFalse();
+      expect(ids.filter((id) => id.startsWith('borde-bajoBloque')).length).toBe(2);
+    });
+
+    it('pulsar un borde lo deja editar: quitarlo o cambiarle los racks', async () => {
+      fixture.componentRef.setInput('map', conBorde());
+      await fixture.whenStable();
+
+      svg.querySelector('rect.borde-pulsable')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await fixture.whenStable();
+      expect(fixture.nativeElement.textContent).toContain('Editando: borde C1');
+
+      (lienzo()['editarBorde'] as unknown as (c: string, n: string, s: number) => void)('C1', 'C1', 4);
+      boton('Quitar borde').click();
+      expect(acciones).toEqual([
+        { tipo: 'editar-borde', codigo: 'C1', nuevoCodigo: 'C1', segmentos: 4 },
+        { tipo: 'quitar-borde', codigo: 'C1' }
+      ]);
+    });
+
+    it('en modo geocerca el borde se pulsa para elegirlo, salvo si ya es de otra zona', async () => {
+      const pulsados: string[] = [];
+      fixture.componentInstance.bordePulsado.subscribe((c) => pulsados.push(c));
+      fixture.componentRef.setInput('map', conBorde());
+      fixture.componentRef.setInput('editable', false);
+      fixture.componentRef.setInput('geocerca', { desde: null, hasta: null, seccion: 'C1' } satisfies GeocercaElegida);
+      await fixture.whenStable();
+
+      const borde = svg.querySelector('rect.borde-pulsable')!;
+      expect(borde.classList).toContain('borde-pulsable--elegido');
+      borde.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(pulsados).toEqual(['C1']);
+
+      fixture.componentRef.setInput('geocerca', { desde: null, hasta: null, bordesBloqueados: ['C1'] } satisfies GeocercaElegida);
+      await fixture.whenStable();
+      svg.querySelector('rect.borde-pulsable')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(pulsados).toEqual(['C1']);
+    });
+
+    it('sin editar ni elegir zona, el borde es solo dibujo', async () => {
+      fixture.componentRef.setInput('map', conBorde());
+      fixture.componentRef.setInput('editable', false);
+      await fixture.whenStable();
+      expect(svg.querySelectorAll('rect.borde-pulsable').length).toBe(0);
+    });
+  });
 });

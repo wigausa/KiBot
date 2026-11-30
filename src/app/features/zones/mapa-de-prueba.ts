@@ -72,3 +72,47 @@ export function mapaDePrueba(zonas: WarehouseMap['Zones'] = []): WarehouseMap {
     Zones: zonas
   };
 }
+
+/**
+ * El mismo plano con un **tramo de borde** `C1` encima de los `.3`, de P1 a P3 (2026-11-26): una
+ * franja horizontal en y = 19.3 y dos racks acostados de una cara, con la cara hacia abajo.
+ */
+export function mapaConBorde(zonas: WarehouseMap['Zones'] = []): WarehouseMap {
+  const mapa = mapaDePrueba(zonas);
+  const yFranja = 18.5 + 0.8;
+  const yCara = 18.5 + 1.6;
+  const largo = 7.12 / 2;
+  const acostado = (s: number): WarehouseShelvingUnit => ({
+    RackId: `C1-0${s}`,
+    Name: `Borde C1 ${s}`,
+    Length: largo,
+    Levels: 4,
+    Slots: 1,
+    CenterX: (s - 0.5) * largo,
+    CenterY: yCara + 0.49,
+    Rotation: 90,
+    Faces: [{ Side: 'left', X: (s - 0.5) * largo, Y: yCara, AisleId: 'C1', GridSide: 'A', Tramo: 'BORDE', Segment: s }]
+  });
+  return {
+    ...mapa,
+    Aisles: [
+      ...mapa.Aisles,
+      {
+        AisleId: 'C1',
+        Name: 'Borde C1',
+        Number: null,
+        Section: 'C1',
+        X: 3.56,
+        Y: yFranja,
+        Length: 7.12,
+        Width: 1.6,
+        Rotation: 0,
+        Anchors: [
+          { Ordinal: 1, Code: '1', X: 0, Y: yFranja },
+          { Ordinal: 2, Code: 'I', X: 7.12, Y: yFranja }
+        ]
+      }
+    ],
+    ShelvingUnits: [...mapa.ShelvingUnits, acostado(1), acostado(2)]
+  };
+}

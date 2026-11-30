@@ -1,12 +1,17 @@
 import {
   avanceDe,
   haceCuanto,
+  localizacionGrave,
+  robotPerdido,
   robotsDe,
+  RobotStatusData,
   RobotInventory,
   RobotProgress,
   textoDeAviso,
   textoDeEstado,
   textoDeFinDeZona,
+  textoDeLocalizacion,
+  textoDePausa,
   textoDeRechazo,
   ubicacionDe
 } from './robot.models';
@@ -66,6 +71,42 @@ describe('textos del latido', () => {
     expect(textoDeEstado(null)).toBe('Desconocido');
     expect(textoDeAviso('BATTERY_LOW')).toBe('Batería baja');
     expect(textoDeAviso('OTRO')).toBe('OTRO');
+  });
+
+  it('traduce las alertas del vigía', () => {
+    expect(textoDeAviso('POSE_LOST')).toBe('Robot perdido en el mapa');
+    expect(textoDeAviso('POSE_OFFSET')).toBe('Posición desfasada en el mapa');
+    expect(textoDeAviso('POSE_MONITOR_DOWN')).toBe('El vigía de posición no está mirando');
+  });
+
+  it('dice quién pausó la misión, y sin motivo es una pausa de siempre', () => {
+    expect(textoDePausa('POSE_RECOVERY')).toBe('Reubicándose · se reanuda sola');
+    expect(textoDePausa('POSE_LOST')).toBe('Perdido en el mapa');
+    expect(textoDePausa('OPERATOR')).toBe('En pausa');
+    expect(textoDePausa(null)).toBe('En pausa');
+    expect(textoDePausa('ALGO_NUEVO')).toBe('En pausa (ALGO_NUEVO)');
+  });
+
+  it('el vigía en sospecha o dudoso no es grave; perdido o desfasado, sí', () => {
+    expect(localizacionGrave('SUSPECT')).toBe(false);
+    expect(localizacionGrave('AMBIGUOUS')).toBe(false);
+    expect(localizacionGrave('LOST')).toBe(true);
+    expect(localizacionGrave('OFFSET')).toBe(true);
+    expect(textoDeLocalizacion('OK')).toBe('Bien ubicado');
+    expect(textoDeLocalizacion('NUEVO')).toBe('NUEVO');
+  });
+
+  it('el robot está perdido con la pausa POSE_LOST o con su alerta, no con POSE_RECOVERY', () => {
+    const data = (cambios: Partial<RobotStatusData>): RobotStatusData =>
+      ({ Alerts: [], Mission: null, ...cambios }) as unknown as RobotStatusData;
+    const mision = (PauseReason: string) =>
+      ({ RunId: 'r', Type: 'INVENTORY', Tramo: null, TramosDone: 0, TramosTotal: 1, Status: 'PAUSED' as const, PauseReason });
+
+    expect(robotPerdido(data({ Mission: mision('POSE_LOST') }))).toBe(true);
+    expect(robotPerdido(data({ Alerts: ['POSE_OFFSET'] }))).toBe(true);
+    expect(robotPerdido(data({ Mission: mision('POSE_RECOVERY') }))).toBe(false);
+    expect(robotPerdido(data({ Mission: mision('OPERATOR') }))).toBe(false);
+    expect(robotPerdido(null)).toBe(false);
   });
 
   it('dice cuánto hace en la unidad que se lee', () => {

@@ -4,7 +4,7 @@ import { RouterLink } from '@angular/router';
 
 import { RobotApiService, falloDeOrden } from '../../../features/robot/robot-api.service';
 import { RobotContextStore } from '../../../features/robot/robot-context.store';
-import { RobotBatchView } from '../../../features/robot/robot.models';
+import { RobotBatchView, textoDePausa } from '../../../features/robot/robot.models';
 import { KiBotConfirm } from '../../../shared/ui/kibot-confirm/kibot-confirm';
 
 /**
@@ -28,10 +28,11 @@ import { KiBotConfirm } from '../../../shared/ui/kibot-confirm/kibot-confirm';
         </div>
 
         <div class="mini__cuerpo">
-          <span class="mini__punto" [class.mini__punto--pausa]="contexto.enPausa()" aria-hidden="true"></span>
+          <span class="mini__punto" [class.mini__punto--pausa]="contexto.enPausa()"
+                [class.mini__punto--perdido]="contexto.perdido()" aria-hidden="true"></span>
           <div class="mini__texto">
             <span class="mini__titulo">
-              {{ contexto.enPausa() ? 'Recorrido en pausa' : 'Recorrido en curso' }}
+              {{ titulo() }}
               · {{ contexto.avance() | number: '1.0-0' }} %
             </span>
             <span class="mini__sub">
@@ -55,6 +56,10 @@ import { KiBotConfirm } from '../../../shared/ui/kibot-confirm/kibot-confirm';
             }
             <button type="button" class="mini__boton mini__boton--peligro" [disabled]="ocupado()"
                     (click)="ordenar(tanda, 'cancelar')">Detener</button>
+            @if (contexto.perdido()) {
+              <button type="button" class="mini__boton mini__boton--peligro" [disabled]="ocupado()"
+                      (click)="ordenar(tanda, 'casa')">Volver a casa (RTH)</button>
+            }
             <a class="mini__ir" routerLink="/control">Ver control</a>
           </div>
         </div>
@@ -100,6 +105,11 @@ import { KiBotConfirm } from '../../../shared/ui/kibot-confirm/kibot-confirm';
     .mini__punto--pausa {
       background: var(--kibot-warning);
       box-shadow: 0 0 0 4px rgb(253 183 18 / 25%);
+    }
+
+    .mini__punto--perdido {
+      background: var(--kibot-error);
+      box-shadow: 0 0 0 4px color-mix(in srgb, var(--kibot-error) 30%, transparent);
     }
 
     .mini__texto {
@@ -191,8 +201,18 @@ export class MiniPlayer {
 
   protected readonly robotNombre = computed(() => this.contexto.robot()?.Name ?? 'el robot');
 
-  protected async ordenar(tanda: RobotBatchView, orden: 'pausar' | 'reanudar' | 'cancelar'): Promise<void> {
-    const pregunta = PREGUNTAS[orden];
+  /** «Recorrido en curso», o quién lo pausó: el operador, el vigía que lo reubica, la seta… */
+  protected readonly titulo = computed(() => {
+    if (this.contexto.enPausa()) {
+      const motivo = this.contexto.motivoDePausa();
+      return motivo === null || motivo === 'OPERATOR' ? 'Recorrido en pausa' : textoDePausa(motivo);
+    }
+    return this.contexto.perdido() ? 'Robot perdido en el mapa' : 'Recorrido en curso';
+  });
+
+  protected async ordenar(tanda: RobotBatchView, orden: 'pausar' | 'reanudar' | 'cancelar' | 'casa'): Promise<void> {
+    const pregunta =
+      orden === 'reanudar' && this.contexto.motivoDePausa() === 'POSE_RECOVERY' ? PREGUNTA_EN_REUBICACION : PREGUNTAS[orden];
     if (!(await this.confirmar.preguntar(pregunta))) return;
 
     this.ocupado.set(true);
@@ -202,6 +222,7 @@ export class MiniPlayer {
       const robot = tanda.IdDevice;
       if (orden === 'pausar') await this.api.pausar(inv, robot);
       else if (orden === 'reanudar') await this.api.reanudar(inv, robot);
+      else if (orden === 'casa') await this.api.volverAlDock(inv, robot);
       else await this.api.cancelar(inv, robot);
     } catch (e) {
       this.error.set(falloDeOrden(e).message);
@@ -230,5 +251,19 @@ const PREGUNTAS = {
       'El robot se queda donde está (no vuelve al dock), se detiene la tanda y no se recorren las zonas que faltan.',
     aceptar: 'Detener',
     peligro: true
+  },
+  casa: {
+    titulo: '¿Mandar el robot a casa?',
+    mensaje: 'Vuelve a su estación de carga. Se detiene la tanda y no se recorren las zonas que faltan.',
+    aceptar: 'Volver a casa'
   }
+} as const;
+
+/** Reanudar mientras el vigía lo reubica: se deja, pero avisando (decisión del usuario, 2026-11-24). */
+const PREGUNTA_EN_REUBICACION = {
+  titulo: '¿Reanudar el recorrido?',
+  mensaje:
+    'El robot se está reubicando en el mapa y se reanudará solo en unos segundos. Si reanudas ahora, ' +
+    'interrumpes la reubicación. ¿Reanudar igual?',
+  aceptar: 'Reanudar'
 } as const;

@@ -69,6 +69,15 @@ class ApiFalsa {
     this.detalles.push(id);
     return this.respuesta.find((r) => r.IdDevice === id) ?? null;
   }
+
+  ordenes: [string, number][] = [];
+  rthFalla: unknown = null;
+
+  async volverAlDock(idInventory: string, idDevice: number): Promise<unknown> {
+    this.ordenes.push([idInventory, idDevice]);
+    if (this.rthFalla !== null) throw this.rthFalla;
+    return {};
+  }
 }
 
 describe('RobotStatusStore', () => {
@@ -125,6 +134,45 @@ describe('RobotStatusStore', () => {
 
     expect(store.detalle()?.Signal).toBe('NO_SIGNAL');
     expect(api.detalles).toEqual([7, 7]);
+  });
+
+  it('el vigía y el dueño de la misión llegan con el latido', async () => {
+    api.respuesta = [
+      latido(7, {
+        MissionOwner: { IdInventory: 'abierto', InventoryName: 'Abierto' },
+        Status: {
+          ...latido(7).Status,
+          Mission: { RunId: 'r', Type: 'INVENTORY', Tramo: null, TramosDone: 1, TramosTotal: 4, Status: 'PAUSED', PauseReason: 'POSE_LOST' },
+          Localization: { State: 'LOST', MatchPct: 41.5, Since: '2026-11-24T03:04:28Z' },
+          Alerts: ['POSE_LOST']
+        }
+      })
+    ];
+
+    await store.refrescar();
+
+    const estado = store.filas()[0].estado!;
+    expect(estado.Status.Localization?.State).toBe('LOST');
+    expect(estado.MissionOwner?.IdInventory).toBe('abierto');
+  });
+
+  it('volver a casa manda el RTH a la tanda del inventario de la misión y refresca', async () => {
+    const antes = api.estadosPedidos.length;
+
+    await store.volverACasa('abierto', 7);
+
+    expect(api.ordenes).toEqual([['abierto', 7]]);
+    expect(store.ordenando()).toBeFalse();
+    expect(store.errorDeOrden()).toBeNull();
+    expect(api.estadosPedidos.length).toBeGreaterThan(antes);
+  });
+
+  it('si el RTH falla, se dice por qué', async () => {
+    api.rthFalla = new HttpErrorResponse({ status: 409, error: { Message: 'No hay tanda en marcha.' } });
+
+    await store.volverACasa('abierto', 7);
+
+    expect(store.errorDeOrden()).toBeTruthy();
   });
 
   it('dejar de elegir no pide más detalle', async () => {

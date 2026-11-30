@@ -12,6 +12,14 @@
           <rect class="figura__celda" x="12.5" [attr.y]="2 + fila * 6.8" width="8.5" height="5.6" rx="0.8" />
         }
       }
+      @case ('borde') {
+        <!-- Una fila de racks de una cara contra el muro, y la franja por la que pasa el robot. -->
+        <rect class="figura__muro" x="3" y="2" width="3" height="40" rx="0.5" />
+        @for (fila of [0, 1, 2, 3]; track fila) {
+          <rect class="figura__celda" x="7" [attr.y]="2 + fila * 10.2" width="7" height="9" rx="0.8" />
+        }
+        <line class="figura__eje" x1="18.5" y1="3" x2="18.5" y2="41" />
+      }
       @case ('muro') {
         <rect class="figura__muro" x="9" y="2" width="6" height="40" rx="0.5" />
         @for (raya of [0, 1, 2, 3, 4]; track raya) {
@@ -78,6 +86,40 @@
           <small>junto a un pasillo, arriba o abajo</small>
         </span>
       </button>
+
+      <button
+        type="button"
+        class="pieza"
+        [class.pieza--activa]="arrastrando() === 'borde'"
+        (pointerdown)="empezar('borde', $event)"
+      >
+        <ng-container *ngTemplateOutlet="figura; context: { $implicit: 'borde' }" />
+        <span class="pieza__texto">
+          Tramo de borde
+          <small>racks acostados, una cara</small>
+        </span>
+      </button>
+
+      <div class="largos borde-opciones" role="group" aria-label="Tramo de borde nuevo">
+        <label class="borde-opciones__campo">
+          Código
+          <input
+            type="text"
+            maxlength="6"
+            [placeholder]="codigoSugerido()"
+            [value]="codigoNuevo()"
+            (input)="ponerCodigoNuevo($any($event.target).value)"
+          />
+        </label>
+        <label class="borde-opciones__campo">
+          Racks
+          <input type="number" min="1" max="40" [value]="racksNuevos()" (input)="ponerRacksNuevos($any($event.target).value)" />
+        </label>
+        <label class="borde-opciones__campo" title="En horizontal: cuántos pasillos cubre, del primero al último">
+          Pasillos
+          <input type="number" min="2" max="40" [value]="pasillosQueCubre()" (input)="ponerPasillosQueCubre($any($event.target).value)" />
+        </label>
+      </div>
     </div>
 
     <!-- La pieza sigue al cursor mientras se arrastra, y dice si ya está sobre un sitio. -->
@@ -157,8 +199,37 @@
       [attr.stroke-width]="trazo() * 2"
     />
 
+    <!-- Los cuartos (Cooler 1, Cooler 2): una banda bajo todo lo demás, con su nombre encima. -->
+    @for (c of bandasDeCuarto(); track c.nombre) {
+      <g [attr.class]="c.clase">
+        <rect
+          class="cuarto__area"
+          [attr.x]="c.x"
+          [attr.y]="c.y"
+          [attr.width]="c.ancho"
+          [attr.height]="c.fondo"
+          [attr.stroke-width]="trazo() * 4"
+          [attr.stroke-dasharray]="trazo() * 12 + ' ' + trazo() * 8"
+        >
+          <title>{{ c.nombre }}</title>
+        </rect>
+        <text
+          class="cuarto__nombre"
+          [attr.x]="c.nombreX"
+          [attr.y]="c.nombreY"
+          [attr.transform]="derecho(c.nombreX)"
+          [attr.font-size]="tamanoDeNumero() * 1.6"
+          text-anchor="middle"
+          paint-order="stroke fill"
+          [attr.stroke-width]="trazo() * 6"
+        >
+          {{ c.nombre }}
+        </text>
+      </g>
+    }
+
     @for (pasillo of pasillosDibujables(); track pasillo.id) {
-      <g class="calle">
+      <g class="calle" [class.calle--borde]="pasillo.borde">
         <rect
           class="calle__calzada"
           [attr.x]="pasillo.x"
@@ -168,10 +239,10 @@
         />
         <line
           class="calle__eje"
-          [attr.x1]="pasillo.centro"
-          [attr.y1]="yDe(pasillo.y)"
-          [attr.x2]="pasillo.centro"
-          [attr.y2]="yDe(pasillo.y + pasillo.fondo)"
+          [attr.x1]="pasillo.eje.x1"
+          [attr.y1]="yDe(pasillo.eje.y1)"
+          [attr.x2]="pasillo.eje.x2"
+          [attr.y2]="yDe(pasillo.eje.y2)"
           [attr.stroke-width]="trazo() * 3"
           [attr.stroke-dasharray]="rayaDelEje()"
         />
@@ -183,6 +254,7 @@
         class="celda"
         [class]="celda.zona !== null ? 'celda celda--zona-c' + celda.zona : 'celda'"
         [class.celda--fuera]="celda.fuera"
+        [class.celda--borde]="celda.borde"
         [class.celda--huerfana]="celda.huerfana"
         [class.celda--resaltada]="celda.resaltada"
         [class.celda--apagada]="hayResaltado() && !celda.resaltada"
@@ -200,13 +272,31 @@
         [class.bloque-zona--activa]="bloque.id === bloqueActivo()"
         [class.bloque-zona--apagada]="bloqueActivo() !== null && bloque.id !== bloqueActivo()"
         [attr.x]="bloque.x"
-        [attr.y]="yDe(map().Inventory.Y, map().Inventory.Depth)"
+        [attr.y]="yDe(rejillaY().desde, rejillaY().alto)"
         [attr.width]="bloque.ancho"
-        [attr.height]="map().Inventory.Depth"
+        [attr.height]="rejillaY().alto"
         [attr.stroke-width]="trazo() * (bloque.id === bloqueActivo() ? 6 : 3)"
         (click)="seleccionarBloque(bloque.id)"
       >
         <title>{{ bloque.etiqueta }} — pulsa para editarlo</title>
+      </rect>
+    }
+
+    <!-- Cada borde se pulsa entero: para editarlo, o para elegirlo como zona. -->
+    @for (b of bordesPulsables(); track b.codigo) {
+      <rect
+        class="borde-pulsable"
+        [class.borde-pulsable--activo]="b.activo"
+        [class.borde-pulsable--elegido]="b.elegido"
+        [class.borde-pulsable--bloqueado]="b.bloqueado"
+        [attr.x]="b.caja.x"
+        [attr.y]="yDe(b.caja.y, b.caja.fondo)"
+        [attr.width]="b.caja.ancho"
+        [attr.height]="b.caja.fondo"
+        [attr.stroke-width]="trazo() * 4"
+        (click)="pulsarBorde(b.codigo, b.bloqueado, $event)"
+      >
+        <title>{{ b.titulo }}</title>
       </rect>
     }
 
@@ -280,6 +370,38 @@
       />
     }
 
+    <!-- Los tramos de borde: su código y sus dos anclas, pC2.1 y pC2.i. -->
+    @for (borde of bordesDibujados(); track borde.codigo) {
+      <g class="borde">
+        @for (ancla of borde.anclas; track ancla.id) {
+          <circle class="ancla ancla--borde" [attr.cx]="ancla.x" [attr.cy]="yDe(ancla.y)" [attr.r]="trazo() * 4" />
+          <!-- En vertical, al lado de la franja: encima chocaría con el número del pasillo. -->
+          <text
+            class="borde__ancla"
+            [attr.x]="borde.vertical ? ancla.x + anchoPasillo() / 2 + trazo() * 4 : ancla.x"
+            [attr.y]="borde.vertical ? yDe(ancla.y) : yDe(ancla.y) - trazo() * 8"
+            [attr.transform]="derecho(borde.vertical ? ancla.x + anchoPasillo() / 2 + trazo() * 4 : ancla.x)"
+            [attr.font-size]="tamanoDeNumero() * 0.85"
+            [attr.text-anchor]="borde.vertical ? 'start' : 'middle'"
+            [attr.dominant-baseline]="borde.vertical ? 'central' : null"
+            paint-order="stroke fill"
+            [attr.stroke-width]="trazo() * 4"
+          >{{ ancla.texto }}</text>
+        }
+        <text
+          class="borde__codigo"
+          [attr.x]="borde.centro.x"
+          [attr.y]="yDe(borde.centro.y)"
+          [attr.transform]="derecho(borde.centro.x)"
+          [attr.font-size]="tamanoDeNumero()"
+          text-anchor="middle"
+          dominant-baseline="central"
+          paint-order="stroke fill"
+          [attr.stroke-width]="trazo() * 4"
+        >{{ borde.codigo }}</text>
+      </g>
+    }
+
     @for (etiqueta of numeros(); track etiqueta.id) {
       <text
         class="numero"
@@ -343,6 +465,17 @@
       </g>
     }
 
+    @if (previaActiva(); as p) {
+      <rect
+        class="hueco-previa"
+        [attr.x]="p.x"
+        [attr.y]="yDe(p.y, p.fondo)"
+        [attr.width]="p.ancho"
+        [attr.height]="p.fondo"
+        [attr.stroke-width]="trazo() * 3"
+      />
+    }
+
     @for (hueco of huecos(); track hueco.id) {
       <g class="hueco" [class.hueco--activo]="hueco.id === huecoActivo()">
         <rect
@@ -362,6 +495,48 @@
     <div class="controles">
       @if (sinPasillos()) {
         <span class="pista">Arrastra una pieza al tramo de arriba o al de abajo para empezar.</span>
+      } @else if (bordeSeleccionado(); as borde) {
+        <section class="edicion" aria-label="Editar tramo de borde">
+          <header class="edicion__cabecera">
+            <span class="edicion__titulo">Editando: borde {{ borde.codigo }}</span>
+            <button type="button" class="edicion__cerrar" (click)="cancelar()" title="Dejar de editar (Esc)">
+              Listo
+            </button>
+          </header>
+          <div class="edicion__fila">
+            <span class="edicion__tramo">
+              Código y racks
+              <small>{{ borde.anclas[0]?.texto }} → {{ borde.anclas[1]?.texto }} · el segmento 1 está en el .1</small>
+            </span>
+            <span class="edicion__opciones borde-opciones">
+              <label class="borde-opciones__campo">
+                Código
+                <input
+                  #codigoBorde
+                  type="text"
+                  maxlength="6"
+                  [value]="borde.codigo"
+                  (change)="editarBorde(borde.codigo, codigoBorde.value, borde.racks)"
+                />
+              </label>
+              <label class="borde-opciones__campo">
+                Racks
+                <input
+                  #racksBorde
+                  type="number"
+                  min="1"
+                  max="40"
+                  [value]="borde.racks"
+                  (change)="editarBorde(borde.codigo, borde.codigo, +racksBorde.value)"
+                />
+              </label>
+            </span>
+          </div>
+          <footer class="edicion__pie">
+            <button type="button" class="quitar" (click)="quitarBorde(borde.codigo)">Quitar borde</button>
+            <span class="pista">Pulsa otro borde o un bloque para editarlo, o Esc para terminar.</span>
+          </footer>
+        </section>
       } @else if (bloqueSeleccionado(); as bloque) {
         <section class="edicion" aria-label="Editar bloque">
           <header class="edicion__cabecera">

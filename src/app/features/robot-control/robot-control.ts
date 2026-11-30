@@ -22,7 +22,7 @@ import { KiBotMultiselect, KiBotOpcionId } from '../../shared/ui/kibot-multisele
 import { KiBotTab, KiBotTabs } from '../../shared/ui/kibot-tabs/kibot-tabs';
 import { RobotContextBar } from '../robot/robot-context-bar';
 import { RobotContextStore } from '../robot/robot-context.store';
-import { avanceDe, textoDeEstadoDeZona, textoDeFinDeZona, textoDeRechazo } from '../robot/robot.models';
+import { avanceDe, textoDeEstadoDeZona, textoDeFinDeZona, textoDePausa, textoDeRechazo } from '../robot/robot.models';
 import { RobotLocation } from '../robot-status/robot-location';
 import { RobotPositionMap } from '../robot-status/robot-position-map';
 import { RobotTrack } from '../robot-track/robot-track';
@@ -169,6 +169,18 @@ export class RobotControl implements OnInit, OnDestroy {
   protected readonly textoDeRechazo = textoDeRechazo;
   protected readonly textoDeFinDeZona = textoDeFinDeZona;
   protected readonly textoDeEstadoDeZona = textoDeEstadoDeZona;
+  protected readonly textoDePausa = textoDePausa;
+
+  /** La insignia de un recorrido sin tanda aquí: de otro inventario, o lanzado fuera de KiBot. */
+  protected textoDeRecorridoSinTanda(): string {
+    const otro = this.store.recorridoSinTanda()?.otroInventario;
+    return otro ? `Recorriendo «${otro.InventoryName ?? 'otro inventario'}»` : 'Recorriendo · sin orden de KiBot';
+  }
+
+  /** Cambia el inventario de toda la aplicación al de la misión que se ve en el latido. */
+  protected irAlInventario(id: string): void {
+    this.contexto.elegirInventario(id);
+  }
 
   /** Sin tanda ni recorrido vivo: lo último que se sabe de la zona. */
   protected textoSinTanda(): string {
@@ -279,7 +291,11 @@ export class RobotControl implements OnInit, OnDestroy {
     if (
       await this.confirmar.preguntar({
         titulo: '¿Reanudar el recorrido?',
-        mensaje: 'El robot sigue desde donde se quedó.',
+        mensaje:
+          this.store.motivoDePausa() === 'POSE_RECOVERY'
+            ? 'El robot se está reubicando en el mapa y se reanudará solo en unos segundos. Si reanudas ahora, ' +
+              'interrumpes la reubicación. ¿Reanudar igual?'
+            : 'El robot sigue desde donde se quedó.',
         aceptar: 'Reanudar'
       })
     ) {

@@ -1,7 +1,7 @@
 import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 
 import { apiFailure } from '../../core/http/api-error';
-import { RobotApiService } from '../robot/robot-api.service';
+import { RobotApiService, falloDeOrden } from '../robot/robot-api.service';
 import { RobotStatusView, robotsDe } from '../robot/robot.models';
 import { Async } from '../warehouse-map/warehouse-map.store';
 
@@ -39,6 +39,10 @@ export class RobotStatusStore implements OnDestroy {
 
   /** El robot del que se mira el detalle. */
   readonly elegido = signal<number | null>(null);
+
+  /** Mandando el robot a casa desde aquí (robot perdido en el mapa). */
+  readonly ordenando = signal(false);
+  readonly errorDeOrden = signal<string | null>(null);
 
   private temporizador: ReturnType<typeof setInterval> | null = null;
 
@@ -94,6 +98,23 @@ export class RobotStatusStore implements OnDestroy {
     this.elegido.set(idDevice);
     this._detalle.set(null);
     await this.refrescarDetalle();
+  }
+
+  /**
+   * RTH a la tanda en marcha de ese inventario: es la misma orden que «Volver a casa» de Control. Se
+   * ofrece cuando el robot se perdió en el mapa (decisión del usuario, 2026-11-24).
+   */
+  async volverACasa(idInventory: string, idDevice: number): Promise<void> {
+    this.ordenando.set(true);
+    this.errorDeOrden.set(null);
+    try {
+      await this.api.volverAlDock(idInventory, idDevice);
+    } catch (error) {
+      this.errorDeOrden.set(falloDeOrden(error).message);
+    } finally {
+      this.ordenando.set(false);
+      await this.refrescar();
+    }
   }
 
   ngOnDestroy(): void {

@@ -41,6 +41,20 @@
       } @else if (store.robots().length === 0) {
         <p class="aviso">Este inventario no tiene ningún robot asignado.</p>
       } @else {
+        <!-- El robot se perdió en el mapa: en grande y con «Volver a casa» al lado. -->
+        @if (store.perdido()) {
+          <div class="franja-perdido" role="alert">
+            <kibot-icon name="robot" />
+            <div class="franja-perdido__texto">
+              <strong>El robot se perdió en el mapa.</strong>
+              <span>Revísalo en el sitio y reanuda, o mándalo a casa.</span>
+            </div>
+            <kibot-button variant="outline" tone="error" [disabled]="!store.botones().casa" (pressed)="volverAlDock()">
+              <kibot-icon name="dock" /> Volver a casa (RTH)
+            </kibot-button>
+          </div>
+        }
+
         <!-- Zonas: General y una por zona. -->
         <kibot-tabs
           class="zonas"
@@ -116,14 +130,14 @@
               <div class="progreso" aria-live="polite">
                 <div class="progreso__cabecera">
                   @if (store.ultima(); as tanda) {
-                    @if (store.zonaVista() === null || store.tandaDeLaVista() || store.parteDeGeneral()) {
+                    @if ((store.zonaVista() === null || store.tandaDeLaVista() || store.parteDeGeneral()) && !store.recorridoSinTanda()) {
                       <span class="insignia"
                             [class.insignia--activa]="tanda.Status === 'Running' && !store.enPausa() && !store.arrancando()"
-                            [class.insignia--aviso]="store.enPausa() || store.arrancando()"
-                            [class.insignia--error]="tanda.Status === 'Stopped'">
+                            [class.insignia--aviso]="(store.enPausa() || store.arrancando()) && !store.perdido()"
+                            [class.insignia--error]="tanda.Status === 'Stopped' || store.perdido()">
                         @switch (tanda.Status) {
                           @case ('Running') {
-                            {{ store.arrancando() ? 'Arrancando' : store.enPausa() ? 'En pausa' : store.volviendo() ? 'Volviendo a casa' : 'Recorriendo' }}
+                            {{ store.arrancando() ? 'Arrancando' : store.enPausa() ? textoDePausa(store.motivoDePausa()) : store.volviendo() ? 'Volviendo a casa' : store.perdido() ? 'Perdido en el mapa' : 'Recorriendo' }}
                           }
                           @case ('Done') {
                             Terminado
@@ -134,12 +148,12 @@
                         }
                       </span>
                     } @else if (store.recorridoSinTanda()) {
-                      <span class="insignia insignia--activa" title="No se inició desde KiBot">Recorriendo · sin orden de KiBot</span>
+                      <span class="insignia insignia--activa">{{ textoDeRecorridoSinTanda() }}</span>
                     } @else {
                       <span class="insignia" [class.insignia--ok]="store.progresoDeLaVista()?.Closed">{{ textoSinTanda() }}</span>
                     }
                   } @else if (store.recorridoSinTanda()) {
-                    <span class="insignia insignia--activa" title="No se inició desde KiBot">Recorriendo · sin orden de KiBot</span>
+                    <span class="insignia insignia--activa">{{ textoDeRecorridoSinTanda() }}</span>
                   } @else {
                     <span class="insignia" [class.insignia--ok]="store.progresoDeLaVista()?.Closed">{{ textoSinTanda() }}</span>
                   }
@@ -257,6 +271,13 @@
               </div>
               @if (store.botones().motivo; as motivo) {
                 <p class="campo__ayuda motivo">{{ motivo }}</p>
+              }
+              @if (store.recorridoSinTanda()?.otroInventario; as otro) {
+                <div>
+                  <kibot-button size="small" variant="outline" (pressed)="irAlInventario(otro.IdInventory)">
+                    Ir a «{{ otro.InventoryName ?? 'ese inventario' }}»
+                  </kibot-button>
+                </div>
               }
 
               @if (store.accion(); as a) {

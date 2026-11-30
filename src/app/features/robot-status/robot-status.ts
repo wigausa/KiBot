@@ -1,14 +1,20 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 
+import { KiBotButton } from '../../shared/ui/kibot-button/kibot-button';
+import { KiBotConfirm } from '../../shared/ui/kibot-confirm/kibot-confirm';
 import { KiBotErrorState } from '../../shared/ui/kibot-error-state/kibot-error-state';
 import { KiBotLoadingIndicator } from '../../shared/ui/kibot-loading-indicator/kibot-loading-indicator';
 import {
   estadoGrave,
   haceCuanto,
+  localizacionGrave,
+  robotPerdido,
   textoDeActividad,
   textoDeAviso,
   textoDeEstado,
+  textoDeLocalizacion,
+  textoDePausa,
   ubicacionDe
 } from '../robot/robot.models';
 import { RobotStatusStore } from './robot-status.store';
@@ -21,7 +27,7 @@ import { RobotStatusStore } from './robot-status.store';
  */
 @Component({
   selector: 'kibot-robot-status',
-  imports: [KiBotErrorState, KiBotLoadingIndicator, DatePipe, DecimalPipe],
+  imports: [KiBotButton, KiBotErrorState, KiBotLoadingIndicator, DatePipe, DecimalPipe],
   providers: [RobotStatusStore],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './robot-status.html',
@@ -29,6 +35,7 @@ import { RobotStatusStore } from './robot-status.store';
 })
 export class RobotStatus implements OnInit {
   protected readonly store = inject(RobotStatusStore);
+  private readonly confirmar = inject(KiBotConfirm);
 
   protected readonly textoDeEstado = textoDeEstado;
   protected readonly textoDeActividad = textoDeActividad;
@@ -36,6 +43,20 @@ export class RobotStatus implements OnInit {
   protected readonly estadoGrave = estadoGrave;
   protected readonly ubicacionDe = ubicacionDe;
   protected readonly haceCuanto = haceCuanto;
+  protected readonly textoDePausa = textoDePausa;
+  protected readonly textoDeLocalizacion = textoDeLocalizacion;
+  protected readonly localizacionGrave = localizacionGrave;
+  protected readonly robotPerdido = robotPerdido;
+
+  /** El robot se perdió en el mapa: mandarlo a casa, confirmándolo como en Control. */
+  protected async volverACasa(idInventory: string, idDevice: number): Promise<void> {
+    const si = await this.confirmar.preguntar({
+      titulo: '¿Mandar el robot a casa?',
+      mensaje: 'Vuelve a su estación de carga. Se detiene la tanda y no se recorren las zonas que faltan.',
+      aceptar: 'Volver a casa'
+    });
+    if (si) await this.store.volverACasa(idInventory, idDevice);
+  }
 
   ngOnInit(): void {
     void this.store.cargar();

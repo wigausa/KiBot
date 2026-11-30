@@ -1,5 +1,8 @@
 .mapa {
   min-height: 100%;
+  // Sin anclaje de scroll: cada vista previa cambia los avisos de arriba, y Chrome bajaba la
+  // página para «compensar» hasta dejarla donde ya no se veía nada. La página se queda quieta.
+  overflow-anchor: none;
   // El shell ya pinta --kibot-page y ya scrollea; aqui solo hace falta el encuadre.
   padding-inline: var(--kibot-spacing-7);
   padding-block: var(--kibot-spacing-6);

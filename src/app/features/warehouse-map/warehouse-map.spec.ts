@@ -292,3 +292,46 @@ function mapaConPasillos(xs: number[]): MapaDeBodega {
     Inventory: { X: 0, Y: 0, Width: 12, Depth: 30 }
   } as unknown as MapaDeBodega;
 }
+
+describe('WarehouseMap — cuartos', () => {
+  let store: StoreFalso;
+  let pantalla: { alActuar(accion: PlanCanvasAction): Promise<void> };
+
+  beforeEach(() => {
+    store = new StoreFalso();
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: WarehouseMapStore, useValue: store },
+        { provide: CompanyStore, useValue: new CompaniasFalsas() }
+      ]
+    });
+    pantalla = TestBed.runInInjectionContext(() => new WarehouseMap()) as unknown as typeof pantalla;
+  });
+
+  const hacer = (accion: PlanCanvasAction) => pantalla.alActuar(accion);
+
+  it('poner los cuartos los deja en la receta, y sin ninguno quita la clave', async () => {
+    await hacer({ tipo: 'anadir-pasillo', extremo: 'fin', tramos: 'ambos' });
+    await hacer({ tipo: 'poner-cuartos', cuartos: [{ nombre: 'Cooler 1', desde: 1, hasta: 1 }] });
+    expect(store.plan().cuartos).toEqual([{ nombre: 'Cooler 1', desde: 1, hasta: 1 }]);
+
+    await hacer({ tipo: 'poner-cuartos', cuartos: [] });
+    expect('cuartos' in store.plan()).toBeFalse();
+  });
+
+  it('renombrar un borde arrastra su asignación a mano, y quitarlo la borra', async () => {
+    store.escribir(JSON.stringify({
+      nombre: 'x', companyId: 1, pasillos: [{ desde: 1, hasta: 4 }],
+      bordes: [{ codigo: 'C1B', sobre: { desde: 1, hasta: 4 }, segmentos: 3 }],
+      cuartos: [{ nombre: 'Cooler 1', desde: 1, hasta: 4 }, { nombre: 'DRY', bordes: ['C1B'] }]
+    }));
+
+    await hacer({ tipo: 'editar-borde', codigo: 'C1B', nuevoCodigo: 'C1C', segmentos: 3 });
+    expect(store.plan().cuartos![1].bordes).toEqual(['C1C']);
+
+    await hacer({ tipo: 'quitar-borde', codigo: 'C1C' });
+    expect(store.plan().bordes).toEqual([]);
+    expect(store.plan().cuartos![1].bordes).toBeUndefined();
+  });
+});

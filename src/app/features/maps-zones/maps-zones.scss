@@ -203,3 +203,11 @@
   font-size: var(--kibot-font-size-body);
   font-weight: var(--kibot-font-weight-bold);
 }
+
+.cuartos-del-plano {
+  overflow-anchor: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--kibot-spacing-2);
+  margin-block-start: var(--kibot-spacing-4);
+}

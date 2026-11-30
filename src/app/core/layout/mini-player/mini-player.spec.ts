@@ -15,12 +15,20 @@ const TANDA = {
 
 describe('MiniPlayer', () => {
   const enMarcha = signal<RobotBatchView | null>(null);
+  const enPausa = signal(false);
+  const motivoDePausa = signal<string | null>(null);
+  const perdido = signal(false);
   let pausas: [string, number][];
+  let casas: [string, number][];
   let respuesta: boolean;
 
   beforeEach(() => {
     enMarcha.set(null);
+    enPausa.set(false);
+    motivoDePausa.set(null);
+    perdido.set(false);
     pausas = [];
+    casas = [];
     respuesta = true;
     TestBed.configureTestingModule({
       providers: [
@@ -30,7 +38,9 @@ describe('MiniPlayer', () => {
           provide: RobotContextStore,
           useValue: {
             enMarcha,
-            enPausa: signal(false),
+            enPausa,
+            motivoDePausa,
+            perdido,
             avance: signal(40),
             robot: signal({ IdDevice: 39, Name: 'KiBot 1' }),
             zonaEnCurso: signal({ numero: 1, total: 2, nombre: 'Norte' }),
@@ -39,7 +49,10 @@ describe('MiniPlayer', () => {
         },
         {
           provide: RobotApiService,
-          useValue: { pausar: async (inv: string, robot: number) => pausas.push([inv, robot]) }
+          useValue: {
+            pausar: async (inv: string, robot: number) => pausas.push([inv, robot]),
+            volverAlDock: async (inv: string, robot: number) => casas.push([inv, robot])
+          }
         },
         { provide: KiBotConfirm, useValue: { preguntar: async () => respuesta } }
       ]
@@ -79,5 +92,35 @@ describe('MiniPlayer', () => {
     boton.click();
     await f.whenStable();
     expect(pausas).toEqual([['nov', 39]]);
+  });
+
+  it('en pausa del vigía dice que se reubica, no «en pausa»', async () => {
+    enMarcha.set(TANDA);
+    enPausa.set(true);
+    motivoDePausa.set('POSE_RECOVERY');
+    const f = TestBed.createComponent(MiniPlayer);
+    await f.whenStable();
+
+    const texto = (f.nativeElement as HTMLElement).textContent ?? '';
+    expect(texto).toContain('Reubicándose');
+    expect(texto).toContain('Reanudar');
+    expect(texto).not.toContain('Volver a casa');
+  });
+
+  it('perdido en el mapa ofrece volver a casa y manda el RTH a la tanda', async () => {
+    enMarcha.set(TANDA);
+    enPausa.set(true);
+    motivoDePausa.set('POSE_LOST');
+    perdido.set(true);
+    const f = TestBed.createComponent(MiniPlayer);
+    await f.whenStable();
+
+    const botones = [...(f.nativeElement as HTMLElement).querySelectorAll('button')];
+    const rth = botones.find((b) => b.textContent?.includes('Volver a casa'))!;
+    expect(f.nativeElement.querySelector('.mini__punto--perdido')).not.toBeNull();
+
+    rth.click();
+    await f.whenStable();
+    expect(casas).toEqual([['nov', 39]]);
   });
 });

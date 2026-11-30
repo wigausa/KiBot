@@ -119,6 +119,8 @@ export class Zones implements OnInit {
 
   /** Lo que se dice de los pasillos elegidos: «Pasillos 24 a 25», o el primero mientras falta el otro. */
   protected readonly pasillosElegidos = computed(() => {
+    const s = this.store.seccion();
+    if (s !== null) return `Borde ${s}`;
     const d = this.store.desde();
     const h = this.store.hasta();
     if (d === null) return null;

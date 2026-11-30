@@ -11,7 +11,9 @@ import {
 } from './plan-canvas/plan-canvas';
 import {
   PlanBloque,
+  PlanBorde,
   PlanColumnaDeMuro,
+  PlanCuarto,
   PlanMedidas,
   PlanMuro,
   PlanRangoDePasillos,
@@ -21,11 +23,43 @@ import {
 } from './warehouse-map.models';
 import { CompanyStore } from '../../core/company/company.store';
 import { WarehouseMapStore } from './warehouse-map.store';
+import { CuartosEditor } from './cuartos-editor/cuartos-editor';
+import { bordesConCuarto, quitarBordeDeCuartos, renombrarBordeEnCuartos } from './cuartos-editor/cuartos';
 
+
+/** El plano con esos cuartos; sin ninguno, sin la clave (la receta no arrastra listas vacías). */
+function conCuartos(plan: WarehousePlan, cuartos: PlanCuarto[]): WarehousePlan {
+  const { cuartos: _, ...resto } = plan;
+  return cuartos.length > 0 ? { ...resto, cuartos } : resto;
+}
 
 /** Si un rango de pasillos corre por los mismos tramos que el que se quiere añadir. */
 function mismoTramo(rango: PlanRangoDePasillos, tramos: string | undefined): boolean {
   return (rango.tramos ?? 'ambos') === (tramos ?? 'ambos');
+}
+
+/** Los pasillos que nombra un borde: su rango, su bloque y el de su cara. */
+export function pasillosDelBorde(b: PlanBorde): number[] {
+  const rango = b.sobre ?? b.bajo;
+  return [
+    ...(rango ? [rango.desde, rango.hasta] : []),
+    ...(b.sobreBloque ?? b.bajoBloque ?? []),
+    ...(b.caraHacia !== undefined ? [b.caraHacia] : [])
+  ];
+}
+
+/** Un borde con todos sus números de pasillo corridos `n`: lo que pasa al añadir uno a la izquierda. */
+export function bordeCorrido(b: PlanBorde, n: number): PlanBorde {
+  const r = (x?: { desde: number; hasta: number; tramos?: PlanRangoDePasillos['tramos'] }) =>
+    x ? { ...x, desde: x.desde + n, hasta: x.hasta + n } : undefined;
+  const par = (x?: [number, number]): [number, number] | undefined => (x ? [x[0] + n, x[1] + n] : undefined);
+  const corrido: PlanBorde = { ...b };
+  if (b.sobre) corrido.sobre = r(b.sobre);
+  if (b.bajo) corrido.bajo = r(b.bajo);
+  if (b.sobreBloque) corrido.sobreBloque = par(b.sobreBloque);
+  if (b.bajoBloque) corrido.bajoBloque = par(b.bajoBloque);
+  if (b.caraHacia !== undefined) corrido.caraHacia = b.caraHacia + n;
+  return corrido;
 }
 
 /** Si dos pares de pasillos nombran la misma columna. */
@@ -121,7 +155,7 @@ function planoEnBlanco(companyId: number | null = null): WarehousePlan {
  */
 @Component({
   selector: 'app-warehouse-map',
-  imports: [PlanCanvas, KiBotButton, KiBotErrorState, KiBotLoadingIndicator],
+  imports: [PlanCanvas, KiBotButton, KiBotErrorState, KiBotLoadingIndicator, CuartosEditor],
   providers: [WarehouseMapStore],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './warehouse-map.html',
@@ -158,6 +192,16 @@ export class WarehouseMap {
       if (plan) untracked(() => void this.store.aplicar(plan));
     });
   }
+
+  /** Los cuartos de la receta, los pasillos para su rango y los bordes con su cuarto. */
+  protected readonly cuartos = computed(() => this.planActual()?.cuartos ?? []);
+  protected readonly numerosDePasillo = computed(() =>
+    (this.store.mapa()?.Aisles ?? [])
+      .map((a) => a.Number)
+      .filter((n): n is number => n !== null)
+      .sort((a, b) => a - b)
+  );
+  protected readonly bordesConCuarto = computed(() => bordesConCuarto(this.store.mapa(), this.cuartos()));
 
   protected async guardar(): Promise<void> {
     await this.store.guardar(this.guardarComo() ?? undefined);
@@ -300,7 +344,9 @@ export class WarehouseMap {
               : {
                   ...plan,
                   excepciones: (plan.excepciones ?? []).map((e) => ({ ...e, entre: mas1(e.entre) })),
-                  murosEntre: plan.murosEntre?.map((w) => ({ ...w, entre: mas1(w.entre) }))
+                  murosEntre: plan.murosEntre?.map((w) => ({ ...w, entre: mas1(w.entre) })),
+                  // Un borde se coloca por números de pasillo: corridos, sigue donde estaba.
+                  bordes: plan.bordes?.map((b) => bordeCorrido(b, 1))
                 };
 
           // El pasillo nuevo entra en la PRIMERA posición, así que todo lo que ya estaba se corre un
@@ -383,6 +429,32 @@ export class WarehouseMap {
 
       case 'quitar-muro':
         return this.quitarMuro(plan, accion.wallId);
+
+      case 'anadir-borde':
+        return { ...plan, bordes: [...(plan.bordes ?? []), accion.borde] };
+
+      case 'editar-borde':
+        return conCuartos(
+          {
+            ...plan,
+            bordes: (plan.bordes ?? []).map((b) =>
+              b.codigo.toUpperCase() === accion.codigo.toUpperCase()
+                ? { ...b, codigo: accion.nuevoCodigo, segmentos: accion.segmentos }
+                : b
+            )
+          },
+          // Si el borde estaba asignado a mano a un cuarto, la asignación sigue a su código nuevo.
+          renombrarBordeEnCuartos(plan.cuartos ?? [], accion.codigo, accion.nuevoCodigo)
+        );
+
+      case 'quitar-borde':
+        return conCuartos(
+          { ...plan, bordes: (plan.bordes ?? []).filter((b) => b.codigo.toUpperCase() !== accion.codigo.toUpperCase()) },
+          quitarBordeDeCuartos(plan.cuartos ?? [], accion.codigo)
+        );
+
+      case 'poner-cuartos':
+        return conCuartos(plan, accion.cuartos);
     }
   }
 
@@ -415,6 +487,8 @@ export class WarehouseMap {
       // Lo que nombraba al pasillo quitado ya no existe: dejarlo haría el plano inválido.
       excepciones: (plan.excepciones ?? []).filter((e) => !e.entre.includes(k)),
       murosEntre: plan.murosEntre?.filter((w) => !w.entre.includes(k)),
+      // Un borde que nombra el pasillo quitado se queda sin sitio: se quita con él.
+      bordes: plan.bordes?.filter((b) => !pasillosDelBorde(b).includes(k)),
       muros: this.murosAlQuitar(plan, k, p, q, muro !== null)
     };
     if (muro !== null) siguiente = this.conMuro(siguiente, queda, muro);

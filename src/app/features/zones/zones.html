@@ -364,12 +364,34 @@
                       </div>
                     </div>
 
+                    <!-- Un tramo de borde va solo en su zona: se elige entero, aquí o pulsándolo en el plano. -->
+                    @if (store.bordesDelPlano().length > 0) {
+                      <div class="campo">
+                        <span class="campo__etiqueta">O un borde</span>
+                        <div class="tramos" role="group" aria-label="Tramo de borde de la zona">
+                          @for (b of store.bordesDelPlano(); track b.codigo) {
+                            <button
+                              type="button"
+                              class="tramos__opcion"
+                              [class.tramos__opcion--activa]="store.seccion() === b.codigo"
+                              [attr.aria-pressed]="store.seccion() === b.codigo"
+                              [disabled]="b.bloqueado"
+                              [title]="b.bloqueado ? 'Ya es de otra zona' : 'Borde ' + b.codigo + ' entero, de su .1 a su .i'"
+                              (click)="store.elegirBorde(b.codigo)"
+                            >
+                              {{ b.codigo }}
+                            </button>
+                          }
+                        </div>
+                      </div>
+                    }
+
                     <!-- Los pasillos se eligen en el plano: el primero y el último. -->
                     <div class="eleccion">
                       @if (pasillosElegidos(); as p) {
                         <p class="eleccion__par">
                           <strong>{{ p }}</strong>
-                          @if (store.hasta() === null) {
+                          @if (store.seccion() === null && store.hasta() === null) {
                             <span class="dato">pulsa el último pasillo (o el mismo otra vez)</span>
                           } @else if (store.par(); as par) {
                             <span class="dato">{{ par[0].etiqueta }} → {{ par[1].etiqueta }}</span>
@@ -408,7 +430,7 @@
                       </fieldset>
                     }
 
-                    @if (store.hasta() !== null) {
+                    @if (store.hayEleccion()) {
                       @if (store.parInvalido()) {
                         <p class="aviso aviso--alerta">{{ tramoSinAnclas }}.</p>
                       } @else if (store.carasQueEntran() === 0) {
@@ -462,10 +484,17 @@
                     [zonas]="store.zonasPintadas()"
                     [geocerca]="
                       store.zonaId() !== null
-                        ? { desde: store.desde(), hasta: store.hasta(), bloqueados: store.pasillosBloqueados() }
+                        ? {
+                            desde: store.desde(),
+                            hasta: store.hasta(),
+                            bloqueados: store.pasillosBloqueados(),
+                            seccion: store.seccion(),
+                            bordesBloqueados: store.bordesBloqueados()
+                          }
                         : null
                     "
                     (pasilloPulsado)="store.elegirPasillo($event)"
+                    (bordePulsado)="store.elegirBorde($event)"
                     (pasilloSobre)="store.sobre.set($event)"
                   />
                 </div>
