@@ -2,7 +2,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { WarehouseMap, WarehouseRackFace } from '../warehouse-map.models';
-import { GeocercaElegida, PlanCanvas, PlanCanvasAction } from './plan-canvas';
+import { filaDeBorde, GeocercaElegida, PlanCanvas, PlanCanvasAction } from './plan-canvas';
 
 function cara(side: string, gridSide: string, aisleId: string, segment: number): WarehouseRackFace {
   return { Side: side, X: 0, Y: 0, AisleId: aisleId, GridSide: gridSide, Tramo: 'INFERIOR', Segment: segment };
@@ -640,20 +640,26 @@ describe('PlanCanvas', () => {
   });
 
   describe('tramos de borde (2026-11-26)', () => {
-    /** El mapa de siempre con un borde C1 encima de los .3, de P1 a P2: dos racks acostados. */
+    /**
+     * El mapa de siempre con un borde C1 encima de los .3, que acaba en P2: dos racks acostados de
+     * 2,74 m alineados desde el .i (x = 3,6) y un largo total de 6,18 m, así que junto al .1 queda un
+     * hueco de 0,7 m que es del segmento 1, como en C2 (2026-12-02). La cara es del lado B.
+     */
     function conBorde(): WarehouseMap {
       const m = mapa();
-      const largo = 2.6 / 2;
+      const largo = 2.74;
+      const xI = 3.6;
+      const x1 = xI - 6.18;
       return {
         ...m,
         Aisles: [
           ...m.Aisles,
           {
             AisleId: 'C1', Name: 'Borde C1', Number: null, Section: 'C1',
-            X: 2.3, Y: 6, Length: 2.6, Width: 1.6, Rotation: 0,
+            X: (x1 + xI) / 2, Y: 6, Length: 6.18, Width: 1.6, Rotation: 0,
             Anchors: [
-              { Ordinal: 1, Code: '1', X: 1, Y: 6 },
-              { Ordinal: 2, Code: 'I', X: 3.6, Y: 6 }
+              { Ordinal: 1, Code: '1', X: x1, Y: 6 },
+              { Ordinal: 2, Code: 'I', X: xI, Y: 6 }
             ]
           }
         ],
@@ -661,8 +667,8 @@ describe('PlanCanvas', () => {
           ...m.ShelvingUnits,
           ...[1, 2].map((s) => ({
             RackId: `C1-0${s}`, Name: '', Length: largo, Levels: 4, Slots: 1,
-            CenterX: 1 + (s - 0.5) * largo, CenterY: 7.05, Rotation: 90,
-            Faces: [{ Side: 'left', X: 1 + (s - 0.5) * largo, Y: 6.8, AisleId: 'C1', GridSide: 'A', Tramo: 'BORDE', Segment: s }]
+            CenterX: xI - (2 - s + 0.5) * largo, CenterY: 7.05, Rotation: 90,
+            Faces: [{ Side: 'left', X: xI - (2 - s + 0.5) * largo, Y: 6.8, AisleId: 'C1', GridSide: 'B', Tramo: 'BORDE', Segment: s }]
           }))
         ]
       };
@@ -676,8 +682,8 @@ describe('PlanCanvas', () => {
 
       const celdas = [...svg.querySelectorAll('rect.celda--borde')];
       expect(celdas.length).toBe(2);
-      // Acostado: corre en X (1,3 m) y su fondo es medio bloque (0,5 m).
-      expect(Number(celdas[0].getAttribute('width'))).toBeCloseTo(1.3, 6);
+      // Acostado: corre en X (un rack de 9 ft, 2,74 m) y su fondo es medio bloque (0,5 m).
+      expect(Number(celdas[0].getAttribute('width'))).toBeCloseTo(2.74, 6);
       expect(Number(celdas[0].getAttribute('height'))).toBeCloseTo(0.5, 6);
 
       expect(svg.querySelector('text.borde__codigo')?.textContent?.trim()).toBe('C1');
@@ -690,8 +696,33 @@ describe('PlanCanvas', () => {
 
       expect(svg.querySelectorAll('rect.bloque-zona').length).toBe(1);
       const franja = svg.querySelectorAll('g.calle--borde rect.calle__calzada')[0];
-      expect(Number(franja.getAttribute('width'))).toBeCloseTo(2.6, 6);
+      expect(Number(franja.getAttribute('width'))).toBeCloseTo(6.18, 6);
       expect(Number(franja.getAttribute('height'))).toBeCloseTo(1.6, 6);
+    });
+
+    it('dibuja el hueco junto al .1 cuando el largo total es mayor que los racks: es del segmento 1', async () => {
+      fixture.componentRef.setInput('map', conBorde());
+      await fixture.whenStable();
+
+      const hueco = svg.querySelector('rect.borde__hueco')!;
+      expect(Number(hueco.getAttribute('x'))).toBeCloseTo(3.6 - 6.18, 6);
+      expect(Number(hueco.getAttribute('width'))).toBeCloseTo(0.7, 6);
+      expect(hueco.querySelector('title')?.textContent).toContain('segmento 1');
+    });
+
+    it('sin hueco (largo total = racks × 2,74 m) no se dibuja ninguno', async () => {
+      const m = conBorde();
+      const sinHueco: WarehouseMap = {
+        ...m,
+        Aisles: m.Aisles.map((a) =>
+          a.Section === 'C1'
+            ? { ...a, X: 3.6 - 2.74, Length: 5.48, Anchors: [{ ...a.Anchors[0], X: 3.6 - 5.48 }, a.Anchors[1]] }
+            : a
+        )
+      };
+      fixture.componentRef.setInput('map', sinHueco);
+      await fixture.whenStable();
+      expect(svg.querySelectorAll('rect.borde__hueco').length).toBe(0);
     });
 
     it('arrastrar un borde ofrece la mitad de cada bloque, abajo y arriba, y en horizontal si caben los pasillos', async () => {
@@ -708,18 +739,80 @@ describe('PlanCanvas', () => {
       });
     });
 
+    interface Rect { x: number; y: number; ancho: number; fondo: number }
+    interface HuecoDeBorde { id: string; previa: Rect; previaRacks: Rect[]; previaHueco: Rect | null; accion: PlanCanvasAction }
+    const huecosDeBorde = () => lienzo()['huecos']() as HuecoDeBorde[];
+    const poner = (metodo: string, valor: string) => (lienzo()[metodo] as unknown as (v: string) => void)(valor);
+
+    it('la vista previa mide 2,74 m por rack, en vertical, y sin largo total no deja hueco', async () => {
+      boton('Tramo de borde').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      await fixture.whenStable();
+
+      const h = huecosDeBorde().find((x) => x.id === 'borde-bajoBloque-1-2-2')!;
+      expect(h.previa.fondo).toBeCloseTo(3 * 2.74, 6);
+      // Debajo de la rejilla: el .i a un pasillo de los .1 y el .1 lejos.
+      expect(h.previa.y + h.previa.fondo).toBeCloseTo(-1.6, 6);
+      expect(h.previaRacks.length).toBe(3);
+      h.previaRacks.forEach((r) => expect(r.fondo).toBeCloseTo(2.74, 6));
+      expect(h.previaHueco).toBeNull();
+    });
+
+    it('con largo total, el hueco que sobra queda junto al .1, dentro del segmento 1 (C2: 5 racks en 14,4 m)', async () => {
+      poner('ponerRacksNuevos', '5');
+      poner('ponerLargoTotalNuevo', '14,4');
+      boton('Tramo de borde').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      await fixture.whenStable();
+
+      const h = huecosDeBorde().find((x) => x.id === 'borde-bajoBloque-1-2-2')!;
+      expect(h.previa.fondo).toBeCloseTo(14.4, 6);
+      // Abajo, el .1 es lo más bajo: ahí va el hueco de 0,7 m y justo encima el rack del segmento 1.
+      expect(h.previaHueco!.y).toBeCloseTo(h.previa.y, 6);
+      expect(h.previaHueco!.fondo).toBeCloseTo(0.7, 6);
+      const racks = [...h.previaRacks].sort((a, b) => a.y - b.y);
+      expect(racks[0].y).toBeCloseTo(h.previa.y + 0.7, 6);
+      expect(racks[4].y + racks[4].fondo).toBeCloseTo(-1.6, 6);
+      expect(h.accion).toEqual({
+        tipo: 'anadir-borde',
+        borde: { codigo: 'C1', bajoBloque: [1, 2], caraHacia: 2, segmentos: 5, largoTotal: 14.4 }
+      });
+
+      // Al pasar por encima se ven los cinco racks y el hueco.
+      (fixture.componentInstance as unknown as { huecoActivo: { set: (v: string) => void } }).huecoActivo.set(h.id);
+      await fixture.whenStable();
+      expect(svg.querySelectorAll('rect.hueco-previa__rack').length).toBe(5);
+      expect(svg.querySelectorAll('rect.hueco-previa__hueco').length).toBe(1);
+    });
+
+    it('si los racks no caben en el largo total no ofrece sitio y lo dice', async () => {
+      poner('ponerLargoTotalNuevo', '5');
+      boton('Tramo de borde').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      await fixture.whenStable();
+
+      expect(huecosDeBorde().length).toBe(0);
+      expect(lienzo()['textoDelArrastre']()).toContain('No caben');
+    });
+
     it('con el número de pasillos que cubre, también ofrece los dos lados en horizontal', async () => {
       (lienzo()['ponerPasillosQueCubre'] as unknown as (v: string) => void)('2');
       (lienzo()['ponerCodigoNuevo'] as unknown as (v: string) => void)('c1a');
       boton('Tramo de borde').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       await fixture.whenStable();
 
-      const huecos = lienzo()['huecos']() as { id: string; accion: PlanCanvasAction }[];
+      const huecos = huecosDeBorde();
       expect(huecos.length).toBe(6);
-      expect(huecos.find((h) => h.id === 'borde-sobre-1')?.accion).toEqual({
+      const sobre = huecos.find((h) => h.id === 'borde-sobre-1')!;
+      expect(sobre.accion).toEqual({
         tipo: 'anadir-borde',
         borde: { codigo: 'C1A', sobre: { desde: 1, hasta: 2 }, segmentos: 3 }
       });
+      // En horizontal también 2,74 m por rack: el .1 en P1 (x = 1) y el .i a 8,22 m, sin hueco.
+      expect(sobre.previa.x).toBeCloseTo(1, 6);
+      expect(sobre.previa.ancho).toBeCloseTo(8.22, 6);
+      sobre.previaRacks.forEach((r, i) => {
+        expect(r.x).toBeCloseTo(1 + i * 2.74, 6);
+        expect(r.ancho).toBeCloseTo(2.74, 6);
+      });
+      expect(sobre.previaHueco).toBeNull();
     });
 
     it('donde ya hay un borde no se ofrece otro', async () => {
@@ -740,6 +833,9 @@ describe('PlanCanvas', () => {
       svg.querySelector('rect.borde-pulsable')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       await fixture.whenStable();
       expect(fixture.nativeElement.textContent).toContain('Editando: borde C1');
+      // Se recorre siempre de su .i a su .1, y el hueco es del segmento 1.
+      expect(fixture.nativeElement.textContent).toContain('Se recorre pC1.i → pC1.1');
+      expect(fixture.nativeElement.textContent).toContain('incluye el hueco de 0.70 m');
 
       (lienzo()['editarBorde'] as unknown as (c: string, n: string, s: number) => void)('C1', 'C1', 4);
       boton('Quitar borde').click();
@@ -774,5 +870,29 @@ describe('PlanCanvas', () => {
       await fixture.whenStable();
       expect(svg.querySelectorAll('rect.borde-pulsable').length).toBe(0);
     });
+  });
+});
+
+describe('filaDeBorde (2026-12-02)', () => {
+  it('C2: 5 racks de 2,74 m en 14,4 m dejan 0,7 m junto al .1, dentro del segmento 1', () => {
+    const fila = filaDeBorde(5, 14.4)!;
+    expect(fila.hueco).toBeCloseTo(0.7, 6);
+    expect(fila.segmentos[0].desde).toBe(0);
+    expect(fila.segmentos[0].hasta).toBeCloseTo(3.44, 6);
+    expect(fila.racks[0].desde).toBeCloseTo(0.7, 6);
+    fila.segmentos.slice(1).forEach((s) => expect(s.hasta - s.desde).toBeCloseTo(2.74, 6));
+    // Alineados desde el .i: el último rack acaba justo en él.
+    expect(fila.racks[4].hasta).toBeCloseTo(14.4, 6);
+  });
+
+  it('C1A y C1B: 3 racks miden 8,22 m, sin hueco', () => {
+    const fila = filaDeBorde(3)!;
+    expect(fila.largoTotal).toBeCloseTo(8.22, 6);
+    expect(fila.hueco).toBe(0);
+    expect(fila.segmentos[0]).toEqual(fila.racks[0]);
+  });
+
+  it('si los racks no caben en el largo total, no hay fila', () => {
+    expect(filaDeBorde(3, 8)).toBeNull();
   });
 });

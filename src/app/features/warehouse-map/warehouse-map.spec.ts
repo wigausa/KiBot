@@ -320,6 +320,23 @@ describe('WarehouseMap — cuartos', () => {
     expect('cuartos' in store.plan()).toBeFalse();
   });
 
+  it('editar el largo total de un borde lo pone en la receta, y vacío lo quita', async () => {
+    store.escribir(JSON.stringify({
+      nombre: 'x', companyId: 1, pasillos: [{ desde: 1, hasta: 4 }],
+      bordes: [{ codigo: 'C2', bajoBloque: [1, 2], caraHacia: 2, segmentos: 5 }]
+    }));
+
+    await hacer({ tipo: 'editar-borde', codigo: 'C2', nuevoCodigo: 'C2', segmentos: 5, largoTotal: 14.4 });
+    expect(store.plan().bordes![0]).toEqual({ codigo: 'C2', bajoBloque: [1, 2], caraHacia: 2, segmentos: 5, largoTotal: 14.4 });
+
+    // Sin largoTotal en la acción, se queda como estaba.
+    await hacer({ tipo: 'editar-borde', codigo: 'C2', nuevoCodigo: 'C2', segmentos: 5 });
+    expect(store.plan().bordes![0].largoTotal).toBe(14.4);
+
+    await hacer({ tipo: 'editar-borde', codigo: 'C2', nuevoCodigo: 'C2', segmentos: 5, largoTotal: null });
+    expect('largoTotal' in store.plan().bordes![0]).toBeFalse();
+  });
+
   it('renombrar un borde arrastra su asignación a mano, y quitarlo la borra', async () => {
     store.escribir(JSON.stringify({
       nombre: 'x', companyId: 1, pasillos: [{ desde: 1, hasta: 4 }],

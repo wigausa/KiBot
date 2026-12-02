@@ -84,6 +84,11 @@ export interface PlanCuarto {
  *   `caraHacia`.
  *
  * El segmento 1 está siempre en el `.1`: en horizontal en `desde`; en vertical, lejos de la rejilla.
+ *
+ * Medidas (2026-12-02, contrato con el robot): cada rack mide `largoSegmento` (9 ft, 2,74 m, por
+ * defecto) y la fila se alinea desde el `.i`. Entre las anclas hay `largoTotal` (por defecto,
+ * `segmentos × largoSegmento`, sin hueco); lo que sobra queda junto al `.1` y es del segmento 1. El
+ * `.i` no se mueve con `largoTotal`: el `.1` se aleja. Se recorre siempre de `.i` a `.1`.
  */
 export interface PlanBorde {
   codigo: string;
@@ -94,8 +99,11 @@ export interface PlanBorde {
   caraHacia?: number;
   segmentos: number;
   largoSegmento?: number;
+  /** Metros entre el `.1` y el `.i`; no menos que `segmentos × largoSegmento` (C2: 14,4). */
+  largoTotal?: number;
   separacion?: number;
   fondo?: number;
+  /** Se acepta y ya no hace nada: con los racks alineados desde el `.i` no hay reparto que invertir. */
   inicio?: 'desde' | 'hasta';
 }
 

@@ -239,7 +239,8 @@ describe('tramos de borde (2026-11-26)', () => {
     const anclas = anclasDelMapa(mapaConBorde());
     expect(anclas.slice(-2).map((a) => a.etiqueta)).toEqual(['pC1.1', 'pC1.i']);
     expect(anclas.slice(-2).every((a) => a.seccion === 'C1')).toBeTrue();
-    expect(anclasDelBorde(anclas, 'C1')?.map((a) => a.codigo)).toEqual(['1', 'I']);
+    // Se recorre siempre de su .i a su .1 (2026-12-02).
+    expect(anclasDelBorde(anclas, 'C1')?.map((a) => a.etiqueta)).toEqual(['pC1.i', 'pC1.1']);
   });
 
   it('elegir pasillos no toma nunca un ancla de borde', () => {
@@ -252,12 +253,12 @@ describe('tramos de borde (2026-11-26)', () => {
     expect(caras.map((c) => c.rackId).sort()).toEqual(['C1-01', 'C1-02']);
   });
 
-  it('una geocerca guardada de pC1.1 a pC1.i se lee como el borde entero', () => {
+  it('una geocerca guardada del borde se lee como el borde entero, de pC1.i a pC1.1', () => {
     const m = mapaConBorde();
     const zona = { IdZone: 1, Name: 'C1', Shape: 'rect', Points: [{ X: 0, Y: 19.3 }, { X: 7.12, Y: 19.3 }] };
     const anclas = anclasDelMapa(m);
     expect(spanDeLaZona(anclas, zona)).toEqual(spanDeBorde('C1'));
-    expect(anclasDeLaGeocerca(anclas, zona)?.map((a) => a.etiqueta)).toEqual(['pC1.1', 'pC1.i']);
+    expect(anclasDeLaGeocerca(anclas, zona)?.map((a) => a.etiqueta)).toEqual(['pC1.i', 'pC1.1']);
     expect(carasDeLaZona(m, anclas, zona).length).toBe(2);
   });
 
@@ -266,6 +267,16 @@ describe('tramos de borde (2026-11-26)', () => {
     // De P1.3 (0, 18.5) a pC1.i (7.12, 19.3).
     const zona = { IdZone: 1, Name: 'X', Shape: 'rect', Points: [{ X: 0, Y: 18.5 }, { X: 7.12, Y: 19.3 }] };
     expect(spanDeLaZona(anclas, zona)).toBeNull();
+  });
+
+  it('las caras de un borde son del lado B, con tramo BORDE y segmento desde el .1', () => {
+    const caras = mapaConBorde()
+      .ShelvingUnits.filter((u) => u.RackId.startsWith('C1-'))
+      .flatMap((u) => u.Faces);
+    expect(caras.map((f) => [f.GridSide, f.Tramo, f.Segment])).toEqual([
+      ['B', 'BORDE', 1],
+      ['B', 'BORDE', 2]
+    ]);
   });
 
   it('un borde con todas sus caras en otra zona sale bloqueado', () => {

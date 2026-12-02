@@ -67,6 +67,25 @@
   pointer-events: none;
 }
 
+// Los racks de 2,74 m dentro de la vista previa, y el hueco del segmento 1 junto al .1.
+.hueco-previa__rack {
+  fill: var(--kibot-accent);
+  fill-opacity: 0.35;
+  stroke: var(--kibot-accent-strong);
+  pointer-events: none;
+}
+
+.hueco-previa__hueco,
+.borde__hueco {
+  fill: none;
+  stroke: var(--kibot-accent-strong);
+  stroke-dasharray: 0.3 0.2;
+}
+
+.hueco-previa__hueco {
+  pointer-events: none;
+}
+
 .figura__celda--borde {
   fill: var(--kibot-accent);
 }

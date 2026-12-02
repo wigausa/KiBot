@@ -335,10 +335,10 @@ describe('ZonesStore con un tramo de borde (2026-11-26)', () => {
     store.elegirZona(10);
   });
 
-  it('elegir el borde lo toma entero, de pC1.1 a pC1.i, y se guarda sin bordes excluidos', async () => {
+  it('elegir el borde lo toma entero, de pC1.i a pC1.1, y se guarda sin bordes excluidos', async () => {
     store.elegirBorde('C1');
 
-    expect(store.par()?.map((a) => a.etiqueta)).toEqual(['pC1.1', 'pC1.i']);
+    expect(store.par()?.map((a) => a.etiqueta)).toEqual(['pC1.i', 'pC1.1']);
     expect(store.carasQueEntran()).toBe(2);
     expect(store.bordes()).toBeNull();
     expect(store.puedeGuardarGeocerca()).toBeTrue();
@@ -368,7 +368,7 @@ describe('ZonesStore con un tramo de borde (2026-11-26)', () => {
     store.elegirZona(20);
 
     expect(store.seccion()).toBe('C1');
-    expect(store.geocercasDelPlano()[0].anclas).toBe('Borde C1 · pC1.1 → pC1.i');
+    expect(store.geocercasDelPlano()[0].anclas).toBe('Borde C1 · pC1.i → pC1.1');
 
     // Para otra zona, ese borde ya está ocupado.
     store.elegirZona(10);

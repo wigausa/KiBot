@@ -376,7 +376,7 @@
                               [class.tramos__opcion--activa]="store.seccion() === b.codigo"
                               [attr.aria-pressed]="store.seccion() === b.codigo"
                               [disabled]="b.bloqueado"
-                              [title]="b.bloqueado ? 'Ya es de otra zona' : 'Borde ' + b.codigo + ' entero, de su .1 a su .i'"
+                              [title]="b.bloqueado ? 'Ya es de otra zona' : 'Borde ' + b.codigo + ' entero, de su .i a su .1'"
                               (click)="store.elegirBorde(b.codigo)"
                             >
                               {{ b.codigo }}

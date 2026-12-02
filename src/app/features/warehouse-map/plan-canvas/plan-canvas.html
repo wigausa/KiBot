@@ -119,6 +119,20 @@
           Pasillos
           <input type="number" min="2" max="40" [value]="pasillosQueCubre()" (input)="ponerPasillosQueCubre($any($event.target).value)" />
         </label>
+        <label
+          class="borde-opciones__campo"
+          title="Metros entre el .1 y el .i. Vacío: los racks de 2,74 m, sin hueco. Lo que sobre queda junto al .1, en el segmento 1"
+        >
+          Largo total
+          <input
+            type="text"
+            inputmode="decimal"
+            maxlength="6"
+            [placeholder]="(racksNuevos() * largoRack).toFixed(2)"
+            [value]="largoTotalNuevo() ?? ''"
+            (input)="ponerLargoTotalNuevo($any($event.target).value)"
+          />
+        </label>
       </div>
     </div>
 
@@ -373,6 +387,19 @@
     <!-- Los tramos de borde: su código y sus dos anclas, pC2.1 y pC2.i. -->
     @for (borde of bordesDibujados(); track borde.codigo) {
       <g class="borde">
+        <!-- El hueco junto al .1, si el largo total es mayor que los racks: es parte del segmento 1. -->
+        @if (borde.hueco; as h) {
+          <rect
+            class="borde__hueco"
+            [attr.x]="h.x"
+            [attr.y]="yDe(h.y, h.fondo)"
+            [attr.width]="h.ancho"
+            [attr.height]="h.fondo"
+            [attr.stroke-width]="trazo() * 1.5"
+          >
+            <title>Hueco de {{ h.metros | number: '1.2-2' }} m junto al .1: es del segmento 1</title>
+          </rect>
+        }
         @for (ancla of borde.anclas; track ancla.id) {
           <circle class="ancla ancla--borde" [attr.cx]="ancla.x" [attr.cy]="yDe(ancla.y)" [attr.r]="trazo() * 4" />
           <!-- En vertical, al lado de la franja: encima chocaría con el número del pasillo. -->
@@ -474,6 +501,27 @@
         [attr.height]="p.fondo"
         [attr.stroke-width]="trazo() * 3"
       />
+      <!-- Los racks de 2,74 m, desde el .i; lo que sobra junto al .1 es del segmento 1. -->
+      @for (r of p.racks; track $index) {
+        <rect
+          class="hueco-previa__rack"
+          [attr.x]="r.x"
+          [attr.y]="yDe(r.y, r.fondo)"
+          [attr.width]="r.ancho"
+          [attr.height]="r.fondo"
+          [attr.stroke-width]="trazo() * 1.5"
+        />
+      }
+      @if (p.hueco; as h) {
+        <rect
+          class="hueco-previa__hueco"
+          [attr.x]="h.x"
+          [attr.y]="yDe(h.y, h.fondo)"
+          [attr.width]="h.ancho"
+          [attr.height]="h.fondo"
+          [attr.stroke-width]="trazo() * 1.5"
+        />
+      }
     }
 
     @for (hueco of huecos(); track hueco.id) {
@@ -506,7 +554,11 @@
           <div class="edicion__fila">
             <span class="edicion__tramo">
               Código y racks
-              <small>{{ borde.anclas[0]?.texto }} → {{ borde.anclas[1]?.texto }} · el segmento 1 está en el .1</small>
+              <small
+                >Se recorre {{ borde.recorrido }} · racks de 2,74 m desde el .i; el segmento 1 está en el .1{{
+                  borde.hueco ? ' e incluye el hueco de ' + (borde.hueco.metros | number: '1.2-2') + ' m' : ''
+                }}</small
+              >
             </span>
             <span class="edicion__opciones borde-opciones">
               <label class="borde-opciones__campo">
@@ -528,6 +580,17 @@
                   max="40"
                   [value]="borde.racks"
                   (change)="editarBorde(borde.codigo, borde.codigo, +racksBorde.value)"
+                />
+              </label>
+              <label class="borde-opciones__campo" title="Metros entre el .1 y el .i. Vacío: los racks, sin hueco">
+                Largo total
+                <input
+                  #largoBorde
+                  type="text"
+                  inputmode="decimal"
+                  maxlength="6"
+                  [value]="borde.largoTotal | number: '1.2-2'"
+                  (change)="editarLargoTotal(borde.codigo, borde.racks, largoBorde.value)"
                 />
               </label>
             </span>
