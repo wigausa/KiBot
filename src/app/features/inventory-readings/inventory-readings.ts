@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { map } from 'rxjs';
 
 import { KiBotButton } from '../../shared/ui/kibot-button/kibot-button';
 import { KiBotConfirm } from '../../shared/ui/kibot-confirm/kibot-confirm';
@@ -9,17 +10,37 @@ import { KiBotErrorState } from '../../shared/ui/kibot-error-state/kibot-error-s
 import { KiBotLoadingIndicator } from '../../shared/ui/kibot-loading-indicator/kibot-loading-indicator';
 import { KiBotMultiselect, KiBotOpcionId } from '../../shared/ui/kibot-multiselect/kibot-multiselect';
 import { KiBotSelect, KiBotSelectOpcion } from '../../shared/ui/kibot-select/kibot-select';
+import { KiBotTab, KiBotTabs } from '../../shared/ui/kibot-tabs/kibot-tabs';
 import { rejillaDelMapa } from '../box-search/box-search';
 import { Inventory } from '../inventories/inventories.models';
 import { InventoriesStore } from '../inventories/inventories.store';
 import { InventoryDetail } from '../inventories/inventory-detail';
 import { RobotContextStore } from '../robot/robot-context.store';
 import { PlanCanvas } from '../warehouse-map/plan-canvas/plan-canvas';
+import { InventoryTrack } from './inventory-track';
 import { FILAS_POR_PAGINA, FiltrosDeLecturas, InventoryReadingsStore, ZonaConsultable } from './inventory-readings.store';
 
+export type PestanaDeInventario = 'ficha' | 'recorrido' | 'cajas';
+
+const PESTANAS: readonly KiBotTab[] = [
+  { id: 'ficha', label: 'Ficha' },
+  { id: 'recorrido', label: 'Recorrido' },
+  { id: 'cajas', label: 'Cajas' }
+];
+
+const NOTAS: Record<PestanaDeInventario, string> = {
+  ficha: 'Los datos del inventario y lo que se ha recorrido hasta ahora.',
+  recorrido: 'Por dónde fue el robot en cada recorrido: en vivo si sigue abierto, y para repetirlo si ya terminó.',
+  cajas: 'Dónde quedó cada caja de las zonas que consultes. Los filtros trabajan sobre lo ya consultado.'
+};
+
+function pestanaDe(valor: string | null): PestanaDeInventario {
+  return valor === 'recorrido' || valor === 'cajas' ? valor : 'ficha';
+}
+
 /**
- * Lecturas del inventario (`/inventarios/:id/lecturas`): los datos generales del inventario y,
- * debajo, dónde quedó cada caja de las zonas que se consulten, con filtros, plano y tabla.
+ * Un inventario (`/inventarios/:id/lecturas`), en tres pestañas (`?tab=`): la ficha, el recorrido
+ * del robot sobre el plano y dónde quedó cada caja de las zonas que se consulten.
  *
  * <p>Sustituye al panel lateral de Inventarios (2026-11-17): la tarjeta de un inventario, abierto o
  * cerrado, abre esta pantalla. Lo que hacía el panel —ir a Control o Buscar, editar, cerrar— sigue
@@ -33,7 +54,9 @@ import { FILAS_POR_PAGINA, FiltrosDeLecturas, InventoryReadingsStore, ZonaConsul
     KiBotLoadingIndicator,
     KiBotMultiselect,
     KiBotSelect,
+    KiBotTabs,
     InventoryDetail,
+    InventoryTrack,
     PlanCanvas,
     RouterLink,
     DatePipe,
@@ -53,6 +76,14 @@ export class InventoryReadings {
   private readonly ruta = inject(ActivatedRoute);
 
   protected readonly filasPorPagina = FILAS_POR_PAGINA;
+  protected readonly pestanas = PESTANAS;
+
+  /** La pestaña de `?tab=`; sin ella, la ficha. */
+  protected readonly pestana = toSignal(this.ruta.queryParamMap.pipe(map((p) => pestanaDe(p.get('tab')))), {
+    initialValue: pestanaDe(this.ruta.snapshot.queryParamMap.get('tab'))
+  });
+
+  protected readonly notaDePestana = computed(() => NOTAS[this.pestana()]);
 
   /** Cómo fue cerrar el inventario desde aquí (para enseñar un fallo). */
   protected readonly cierre = computed(() => this.inventarios.cierre());
@@ -101,6 +132,15 @@ export class InventoryReadings {
     this.ruta.paramMap.pipe(takeUntilDestroyed()).subscribe((p) => {
       const id = p.get('id');
       if (id) void this.store.cargar(id);
+    });
+  }
+
+  protected irAPestana(id: string): void {
+    void this.router.navigate([], {
+      relativeTo: this.ruta,
+      queryParams: { tab: id === 'ficha' ? null : id },
+      queryParamsHandling: 'merge',
+      replaceUrl: true
     });
   }
 

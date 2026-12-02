@@ -581,6 +581,24 @@ export interface RobotTrackTramo {
 
 // --- Búsqueda con el robot (missionType SEARCH) -------------------------------------------------
 
+/**
+ * Un recorrido del inventario (`GET inventory/{id}/robot/runs`), para elegir cuál ver en la pestaña
+ * «Recorrido». Trae el robot: un inventario cerrado ya no lo lista.
+ */
+export interface RobotInventoryRun {
+  /** El `runId` que se pasa a `track`. */
+  Key: string;
+  RunId: string | null;
+  RobotRunId: string | null;
+  IdDevice: number;
+  Status: 'OPEN' | 'CLOSED' | string;
+  StartedAt: string | null;
+  ClosedAt: string | null;
+  Reason: string | null;
+  /** Las zonas que declaró cubrir; vacío si no declaró ninguna. */
+  Zones: { IdZone: number; Name: string | null }[];
+}
+
 /** Una caja que se buscó: el código tal como se escribió y su EPC. */
 export interface RobotSearchTarget {
   Code: string;

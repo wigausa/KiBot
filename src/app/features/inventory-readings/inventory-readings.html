@@ -2,8 +2,13 @@
   <header class="pagina__cabecera">
     <div>
       <a class="volver" routerLink="/inventarios">‹ Inventarios</a>
-      <h1>{{ store.inv()?.Name ?? 'Lecturas del inventario' }}</h1>
-      <p class="pagina__nota">Dónde quedó cada caja de las zonas que consultes. Los filtros trabajan sobre lo ya consultado.</p>
+      <h1>
+        {{ store.inv()?.Name ?? 'Inventario' }}
+        @if (store.inv(); as inv) {
+          <span class="insignia" [class.insignia--activa]="!inv.EndDate">{{ inv.EndDate ? 'Cerrado' : 'Abierto' }}</span>
+        }
+      </h1>
+      <p class="pagina__nota">{{ notaDePestana() }}</p>
     </div>
   </header>
 
@@ -20,7 +25,11 @@
     }
     @case ('ready') {
       @if (store.inv(); as inv) {
-        <!-- Los datos generales: el mismo detalle que mostraba el panel de Inventarios. -->
+        <kibot-tabs label="Vistas del inventario" [tabs]="pestanas" [activa]="pestana()" (cambia)="irAPestana($event)" />
+
+        @switch (pestana()) {
+        @case ('ficha') {
+        <!-- Ficha: el mismo detalle que mostraba el panel de Inventarios. -->
         <div class="tarjeta">
           <kibot-inventory-detail
             [inventario]="inv"
@@ -36,6 +45,16 @@
           }
         </div>
 
+        }
+
+        @case ('recorrido') {
+        <!-- Recorrido: el del robot sobre el plano, en vivo o en repetición. -->
+        <div class="tarjeta">
+          <kibot-inventory-track [inventario]="inv" />
+        </div>
+        }
+
+        @case ('cajas') {
         <!-- 1 · Consulta: la única llamada con datos. -->
         <div class="tarjeta consulta">
           <h2 class="tarjeta__titulo">Consulta</h2>
@@ -229,6 +248,8 @@
               </nav>
             }
           </div>
+        }
+        }
         }
       }
     }

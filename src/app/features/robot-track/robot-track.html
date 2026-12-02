@@ -137,7 +137,11 @@
                   <dd>{{ p.T | date: 'HH:mm:ss' }}</dd>
                 </dl>
               } @else {
-                <p class="dato">Todavía no hay puntos de este recorrido: el robot no ha mandado latidos ni lecturas.</p>
+                @if (store.abierto()) {
+                  <p class="dato">Todavía no hay puntos de este recorrido: el robot no ha mandado latidos ni lecturas.</p>
+                } @else {
+                  <p class="aviso">No quedan puntos de este recorrido: sus latidos y lecturas se guardan 30 días. En el plano se ven los tramos que recorrió.</p>
+                }
               }
 
               <h2 class="panel__titulo">Tramos</h2>
