@@ -7,6 +7,7 @@ import { InventoriesApiService } from '../inventories/inventories-api.service';
 import { Device } from '../inventories/inventories.models';
 import { FalloDeOrden, RobotApiService, falloDeOrden } from '../robot/robot-api.service';
 import {
+  BUSQUEDA_SIN_BORDES,
   RobotSearch,
   RobotSearchFound,
   RobotSearchSummary,
@@ -23,6 +24,7 @@ import {
 import { MarcadorEnElPlano, PuntoDelRecorrido, RobotEnElPlano, ZonaPintada, zonasPintadasDe } from '../warehouse-map/plan-canvas/plan-canvas';
 import { WarehouseMap } from '../warehouse-map/warehouse-map.models';
 import { Async } from '../warehouse-map/warehouse-map.store';
+import { anclasDelMapa, spanDeLaZona } from '../zones/geofence';
 import { ZonesApiService } from '../zones/zones-api.service';
 import { MapSummary } from '../zones/zones.models';
 
@@ -125,6 +127,15 @@ export class RobotSearchStore implements OnDestroy {
 
   readonly zonas = computed(() => this.plano()?.Zones ?? []);
 
+  /**
+   * Las zonas del plano que son un tramo de borde (Fase B): la Búsqueda con el robot todavía no los
+   * recorre, así que no se ofrecen. Se sabe con el plano vigente cargado, por su geocerca.
+   */
+  readonly zonasDeBorde = computed<ReadonlySet<number>>(() => {
+    const m = this._mapa();
+    return m.status === 'ready' ? zonasDeBordeDe(m.value) : new Set<number>();
+  });
+
   /** Los robots de la compañía elegida. */
   readonly robots = computed(() => {
     const d = this._dispositivos();
@@ -162,6 +173,7 @@ export class RobotSearchStore implements OnDestroy {
     () =>
       this.planoId() !== null &&
       this.zonaId() !== null &&
+      !this.zonasDeBorde().has(this.zonaId()!) &&
       this.robotId() !== null &&
       this._estadoRobot().status === 'ready' &&
       this.motivoDelRobot() === null &&
@@ -176,6 +188,7 @@ export class RobotSearchStore implements OnDestroy {
     if (this.enMarcha()) return null;
     if (this.planoId() === null) return 'Elige un plano.';
     if (this.zonaId() === null) return 'Elige la zona donde buscar.';
+    if (this.zonasDeBorde().has(this.zonaId()!)) return `${BUSQUEDA_SIN_BORDES}: elige otra zona.`;
     if (this.robotId() === null) return 'Elige el robot.';
     if (this._estadoRobot().status === 'loading') return 'Comprobando el robot…';
     if (this.motivoDelRobot()) return this.motivoDelRobot();
@@ -389,6 +402,7 @@ export class RobotSearchStore implements OnDestroy {
 
   elegirZona(id: number | null): void {
     if (this.enMarcha()) return;
+    if (id !== null && this.zonasDeBorde().has(id)) return;
     this.zonaId.set(id);
   }
 
@@ -567,7 +581,12 @@ export class RobotSearchStore implements OnDestroy {
     this._mapa.set({ status: 'loading' });
     try {
       const mapa = await this.zonasApi.planoVigente(id);
-      if (this.planoId() === id) this._mapa.set({ status: 'ready', value: mapa });
+      if (this.planoId() === id) {
+        this._mapa.set({ status: 'ready', value: mapa });
+        // Una zona de borde elegida antes de tener el plano (la única, o la de Buscar caja) se suelta.
+        const zona = this.zonaId();
+        if (zona !== null && this.zonasDeBorde().has(zona)) this.zonaId.set(null);
+      }
     } catch (error) {
       this._mapa.set({ status: 'error', ...apiFailure(error) });
     }
@@ -595,4 +614,10 @@ export class RobotSearchStore implements OnDestroy {
     if (this.temporizador !== null) clearInterval(this.temporizador);
     this.temporizador = null;
   }
+}
+
+/** Las zonas de un plano cuya geocerca es un tramo de borde entero. */
+export function zonasDeBordeDe(mapa: WarehouseMap): Set<number> {
+  const anclas = anclasDelMapa(mapa);
+  return new Set((mapa.Zones ?? []).filter((z) => !!spanDeLaZona(anclas, z)?.seccion).map((z) => z.IdZone));
 }

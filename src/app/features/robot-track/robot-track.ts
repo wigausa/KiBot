@@ -5,7 +5,7 @@ import { KiBotButton } from '../../shared/ui/kibot-button/kibot-button';
 import { KiBotErrorState } from '../../shared/ui/kibot-error-state/kibot-error-state';
 import { KiBotLoadingIndicator } from '../../shared/ui/kibot-loading-indicator/kibot-loading-indicator';
 import { rejillaDelMapa } from '../box-search/box-search';
-import { textoDeEstado } from '../robot/robot.models';
+import { direccionDeBorde, RobotTrackTramo, seccionDe, textoDeEstado } from '../robot/robot.models';
 import { PlanCanvas } from '../warehouse-map/plan-canvas/plan-canvas';
 import { RobotTrackStore, VELOCIDADES, Velocidad } from './robot-track.store';
 
@@ -52,10 +52,18 @@ export class RobotTrack implements OnInit {
     return m.status === 'ready' ? rejillaDelMapa(m.value) : null;
   });
 
+  /** Un tramo terminado, en palabras: «Pasillo 18 · inferior» o «Borde C2». */
+  protected tramoTexto(t: RobotTrackTramo): string {
+    const borde = seccionDe(t);
+    return borde ? `Borde ${borde}` : `Pasillo ${t.Aisle ?? '—'} · ${t.Tramo.toLowerCase()}`;
+  }
+
   /** Dónde está, en palabras: la dirección dentro de un tramo, o «transversal / corredor» fuera. */
   protected readonly donde = computed(() => {
     const p = this.store.actual();
     if (!p) return null;
+    const borde = seccionDe(p);
+    if (borde) return direccionDeBorde(borde, p.Segment);
     if (p.Aisle !== null && p.Tramo) return `Pasillo ${p.Aisle} · ${p.Tramo.toLowerCase()} · segmento ${p.Segment ?? '—'}`;
     if (p.Zone === 'DOCK') return 'En el dock';
     return 'Transversal o corredor';

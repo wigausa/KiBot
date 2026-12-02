@@ -152,6 +152,13 @@ export interface RobotCommandResolved {
   Aisles: number[];
   Tramos: string[];
   TramosTotal: number;
+  /**
+   * Los tramos de borde que entendió, por su código (`["C2"]`), con `Tramos: ["BORDE"]` y `Aisles`
+   * vacío (M2 de la Fase B, 2026-12-02). Vacío en una zona de pasillos; no viene en acuses viejos.
+   */
+  Sections?: string[];
+  /** El sentido que va a llevar: `SUBE` (`.1 → .i`) o `BAJA` (`.i → .1`). Nulo si no lo dice. */
+  Direction?: string | null;
   ReaderPowerDbm: number | null;
   MaxSpeedMps: number | null;
 }
@@ -219,8 +226,34 @@ const RECHAZOS: Record<string, string> = {
   LOCKED: 'Demasiadas claves equivocadas: espera 2 minutos',
   BATCH_RUNNING: 'Ya hay una tanda en marcha',
   ROBOT_UNREACHABLE: 'No se pudo hablar con el robot',
-  NO_RESPONSE: 'El robot no contestó'
+  NO_RESPONSE: 'El robot no contestó',
+  SEARCH_EDGE_NOT_SUPPORTED: 'La Búsqueda con el robot todavía no recorre bordes'
 };
+
+/**
+ * Un borde descuadrado (M3), en una línea: «Borde C2: 14,40 m en el plano y 12,10 m según el robot ·
+ * su .1 a 1,50 m y su .i a 0,30 m del plano · por afín (tolerancia 1,37 m)». Solo informa.
+ */
+export function textoDeDescuadre(w: RobotEdgeWarning): string {
+  const m = (v: number) => `${v.toFixed(2).replace('.', ',')} m`;
+  const partes = [`Borde ${w.Section}: ${m(w.PlanLengthM)} en el plano y ${m(w.RobotLengthM)} según el robot`];
+  const desvios = [
+    w.Offset1M !== null && w.Offset1M !== undefined ? `su .1 a ${m(w.Offset1M)}` : null,
+    w.OffsetIM !== null && w.OffsetIM !== undefined ? `su .i a ${m(w.OffsetIM)}` : null
+  ].filter((x) => x !== null);
+  if (desvios.length > 0) partes.push(`${desvios.join(' y ')} del plano`);
+  const metodo = w.Method ? (METODOS[w.Method.toUpperCase()] ?? w.Method) : null;
+  partes.push(`${metodo ? `${metodo} ` : ''}(tolerancia ${m(w.ToleranceM)})`.trim());
+  return partes.join(' · ');
+}
+
+const METODOS: Record<string, string> = {
+  TRIANGLE: 'por triángulos',
+  AFFINE: 'por afín, ~1 m de error'
+};
+
+/** Por qué una zona no se ofrece en la Búsqueda con el robot: es un tramo de borde (Fase B). */
+export const BUSQUEDA_SIN_BORDES = 'La Búsqueda con el robot todavía no recorre bordes';
 
 const FINES: Record<string, string> = {
   COMPLETED: 'Terminada',
@@ -276,6 +309,34 @@ export interface RobotStatusView {
    * ajena (lanzada en el robot, sin la nube): el latido es por robot y la tanda por inventario.
    */
   MissionOwner?: RobotMissionOwner | null;
+  /**
+   * Los tramos de borde cuya geometría, según el último `robotRunStart` del robot, no cuadra con el
+   * plano por más de medio rack (`ROBOT_BORDE_DESCUADRADO`, M3). Solo en el detalle; nulo si no hay
+   * nada que avisar. Solo informa: no se corrige solo.
+   */
+  EdgeWarnings?: RobotEdgeWarning[] | null;
+}
+
+/** Un borde que no cuadra entre el plano y el mapa del robot (`RobotEdgeWarningDTO`). */
+export interface RobotEdgeWarning {
+  /** `ROBOT_BORDE_DESCUADRADO`. */
+  Code: string;
+  /** El código del borde (`C2`). */
+  Section: string;
+  RunId?: string | null;
+  MapId?: string | null;
+  MapVersion?: number | null;
+  /** Entre el `.1` y el `.i`, en el plano y según el robot. */
+  PlanLengthM: number;
+  RobotLengthM: number;
+  /** Cuánto se alejan del plano el `.1` y el `.i` del robot; nulos si no se pudieron llevar al plano. */
+  Offset1M?: number | null;
+  OffsetIM?: number | null;
+  /** `TRIANGLE` o `AFFINE`: cómo se llevaron los puntos al plano. */
+  Method?: string | null;
+  /** Medio rack acostado (1,37 m). */
+  ToleranceM: number;
+  Message: string;
 }
 
 export interface RobotMissionOwner {
@@ -346,10 +407,12 @@ export interface RobotStatusPose {
   X: number | null;
   Y: number | null;
   Heading: number | null;
-  /** `AISLE`, `CORRIDOR` o `DOCK`. */
+  /** `AISLE`, `SECTION` (un tramo de borde), `CORRIDOR` o `DOCK`. */
   Zone: string | null;
   Cooler: number | null;
   Aisle: number | null;
+  /** El código del borde (`C2`) con `Zone: SECTION`; nulo en un pasillo. */
+  Section?: string | null;
   Tramo: string | null;
   Segment: number | null;
 }
@@ -458,6 +521,8 @@ export function ubicacionDe(pose: RobotStatusPose | null | undefined): string {
   if (!pose) return 'Sin posición';
   if (pose.Zone === 'DOCK') return 'En el dock';
   if (pose.Zone === 'CORRIDOR') return 'En el corredor';
+  const borde = seccionDe(pose);
+  if (borde) return direccionDeBorde(borde, pose.Segment);
   if (pose.Aisle === null || pose.Aisle === undefined) return 'Sin posición';
 
   const partes = [`Pasillo ${pose.Aisle}`];
@@ -481,6 +546,8 @@ export interface RobotPosition {
   Activity: string | null;
   Zone: string | null;
   Aisle: number | null;
+  /** El código del borde (`C2`), con `Tramo: BORDE` y `Aisle` nulo; nulo en un pasillo. */
+  Section?: string | null;
   Tramo: string | null;
   Segment: number | null;
   X: number | null;
@@ -514,6 +581,24 @@ export function robotsDe(inventarios: readonly RobotInventory[]): { IdDevice: nu
  * vienen YA en coordenadas de nuestro plano: el backend los lleva desde el mapa del robot con
  * triángulos entre anclas.
  */
+/**
+ * Un recorrido del inventario (`GET inventory/{id}/robot/runs`), para elegir cuál ver en la pestaña
+ * «Recorrido». Trae el robot: un inventario cerrado ya no lo lista.
+ */
+export interface RobotInventoryRun {
+  /** El `runId` que se pasa a `track`. */
+  Key: string;
+  RunId: string | null;
+  RobotRunId: string | null;
+  IdDevice: number;
+  Status: 'OPEN' | 'CLOSED' | string;
+  StartedAt: string | null;
+  ClosedAt: string | null;
+  Reason: string | null;
+  /** Las zonas que declaró cubrir; vacío si no declaró ninguna. */
+  Zones: { IdZone: number; Name: string | null }[];
+}
+
 export interface RobotTrack {
   IdInventory: string;
   IdDevice: number;
@@ -554,10 +639,18 @@ export interface RobotTrackPoint {
   Heading: number | null;
   Zone: string | null;
   Aisle: number | null;
+  /** El código del borde (`C2`); nulo en un pasillo. */
+  Section?: string | null;
   Tramo: string | null;
   Segment: number | null;
   State: string | null;
+  /** Tal como lo manda el robot: `22-INFERIOR` o, en un borde, `C2-BORDE`. */
   MissionTramo: string | null;
+  /**
+   * El pasillo del plano del tramo de la misión (`P22`, o `C2` en un borde), leído por el backend sin
+   * suponer un número. Nulo si no se entiende o en un backend viejo.
+   */
+  MissionAisleId?: string | null;
   ReadsPerS: number | null;
   BatteryPct: number | null;
   /** `TRIANGLE` (exacto en las anclas) o `AFFINE` (fuera de ellas, ~1 m). */
@@ -569,10 +662,19 @@ export interface RobotTrackPoint {
 }
 
 export interface RobotTrackTramo {
-  Aisle: number;
-  /** El pasillo en el plano (`P18`). */
+  /** El número de pasillo; nulo en un tramo de borde. */
+  Aisle: number | null;
+  /** El código del borde (`C2`); nulo en un pasillo. */
+  Section?: string | null;
+  /** El pasillo en el plano (`P18`, o `C2` en un borde). */
   AisleId: string | null;
   Tramo: string;
+  /**
+   * En un borde, la recta que se dibuja: del `.1` al `.i` de su franja, `[x, y]` en metros de nuestro
+   * plano, sea cual sea el sentido en que se recorrió. Nulos en un pasillo.
+   */
+  P1?: [number, number] | null;
+  Pi?: [number, number] | null;
   /** `COMPLETO`, `PARCIAL`, `NO_VERIFICADO`. */
   Status: string | null;
   Direction: string | null;
@@ -692,7 +794,10 @@ export interface RobotInventoryBox {
   IdZone?: number | null;
   ZoneIssue?: string | null;
   Status: 'Resolved' | 'Ambiguous';
+  /** Nulo en un tramo de borde, que va por `Section`. */
   AisleNumber?: number | null;
+  /** El código del borde (`C2`); nulo (o ausente) en un pasillo. */
+  Section?: string | null;
   /** `left` o `right`. */
   RackSide?: string | null;
   Tramo?: string | null;
@@ -773,17 +878,85 @@ export function ladoTexto(rackSide: string | null | undefined): string {
   }
 }
 
-/** El pasillo como número a secas: `20`, no `P20`. */
-export function pasilloTexto(aisleNumber: number | null | undefined, aisleId?: string | null): string {
+/**
+ * El pasillo como número a secas: `20`, no `P20`. En un tramo de borde (con `section`), «Borde C2»:
+ * no tiene número.
+ */
+export function pasilloTexto(
+  aisleNumber: number | null | undefined,
+  aisleId?: string | null,
+  section?: string | null
+): string {
+  if (section) return `Borde ${section}`;
   if (aisleNumber !== null && aisleNumber !== undefined) return String(aisleNumber);
   const n = (aisleId ?? '').replace(/^P/i, '');
   return n === '' ? '—' : n;
 }
 
-/** El tramo legible: «Inferior», «Superior». */
+/** El tramo legible: «Inferior», «Superior» o «Borde». */
 export function tramoTexto(tramo: string | null | undefined): string {
   if (!tramo) return '—';
   return tramo.charAt(0).toUpperCase() + tramo.slice(1).toLowerCase();
+}
+
+// --- Tramos de borde (Fase B, 2026-12-02) --------------------------------------------------------
+
+/** El tramo de las direcciones de un borde, como lo manda el robot. */
+export const TRAMO_BORDE = 'BORDE';
+
+/** El sentido en que la nube pide recorrer cualquier borde: siempre de `.i` a `.1`. */
+export const SENTIDO_DE_BORDE = 'BAJA';
+
+/** Si un tramo es el de un borde (`BORDE`). */
+export function esTramoBorde(tramo: string | null | undefined): boolean {
+  return (tramo ?? '').toUpperCase() === TRAMO_BORDE;
+}
+
+/** El código del borde de una dirección (su `Section`, en mayúsculas), o nulo si es de un pasillo. */
+export function seccionDe(d: { Section?: string | null }): string | null {
+  const s = (d.Section ?? '').trim();
+  return s ? s.toUpperCase() : null;
+}
+
+/** «Borde C2 · segmento 3», o «Borde C2» sin segmento. */
+export function direccionDeBorde(section: string, segment?: number | null): string {
+  return segment === null || segment === undefined ? `Borde ${section}` : `Borde ${section} · segmento ${segment}`;
+}
+
+/**
+ * Lo que entendió el robot de un `START` (M2), en una línea: «Borde C2 · .i → .1 (BAJA)» o «Pasillos
+ * 18–22 · inferior (SUBE)». Vacío si no trae nada.
+ */
+export function textoDeResolved(r: RobotCommandResolved | null | undefined): string {
+  if (!r) return '';
+  const sentido = r.Direction ? sentidoTexto(r.Direction, (r.Sections ?? []).length > 0) : '';
+  const secciones = r.Sections ?? [];
+  if (secciones.length > 0) {
+    return [secciones.map((s) => `Borde ${s}`).join(', '), sentido].filter((x) => x).join(' · ');
+  }
+  if (r.Aisles.length === 0) return sentido;
+  const lo = Math.min(...r.Aisles);
+  const hi = Math.max(...r.Aisles);
+  const pasillos = lo === hi ? `Pasillo ${lo}` : `Pasillos ${lo}–${hi}`;
+  const tramos = r.Tramos.map((t) => t.toLowerCase()).join(' y ');
+  return [pasillos, tramos, sentido].filter((x) => x).join(' · ');
+}
+
+/** «.i → .1 (BAJA)» en un borde; en un pasillo, solo el sentido. */
+function sentidoTexto(direccion: string, borde: boolean): string {
+  const d = direccion.toUpperCase();
+  if (!borde) return d;
+  if (d === 'BAJA') return '.i → .1 (BAJA)';
+  if (d === 'SUBE') return '.1 → .i (SUBE)';
+  return d;
+}
+
+/**
+ * Si el robot respondió a un borde con un sentido que no es el pedido. La nube pide siempre `.i → .1`
+ * (`BAJA`); sin sentido no se avisa.
+ */
+export function sentidoDeBordeInesperado(r: RobotCommandResolved | null | undefined): boolean {
+  return !!r && (r.Sections ?? []).length > 0 && !!r.Direction && r.Direction.toUpperCase() !== SENTIDO_DE_BORDE;
 }
 
 export type NivelDeConfianza = 'alta' | 'media' | 'baja';

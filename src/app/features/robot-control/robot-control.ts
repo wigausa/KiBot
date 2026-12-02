@@ -22,7 +22,15 @@ import { KiBotMultiselect, KiBotOpcionId } from '../../shared/ui/kibot-multisele
 import { KiBotTab, KiBotTabs } from '../../shared/ui/kibot-tabs/kibot-tabs';
 import { RobotContextBar } from '../robot/robot-context-bar';
 import { RobotContextStore } from '../robot/robot-context.store';
-import { avanceDe, textoDeEstadoDeZona, textoDeFinDeZona, textoDePausa, textoDeRechazo } from '../robot/robot.models';
+import {
+  avanceDe,
+  sentidoDeBordeInesperado,
+  textoDeEstadoDeZona,
+  textoDeFinDeZona,
+  textoDePausa,
+  textoDeRechazo,
+  textoDeResolved
+} from '../robot/robot.models';
 import { RobotLocation } from '../robot-status/robot-location';
 import { RobotPositionMap } from '../robot-status/robot-position-map';
 import { RobotTrack } from '../robot-track/robot-track';
@@ -167,6 +175,8 @@ export class RobotControl implements OnInit, OnDestroy {
   });
 
   protected readonly textoDeRechazo = textoDeRechazo;
+  protected readonly textoDeResolved = textoDeResolved;
+  protected readonly sentidoDeBordeInesperado = sentidoDeBordeInesperado;
   protected readonly textoDeFinDeZona = textoDeFinDeZona;
   protected readonly textoDeEstadoDeZona = textoDeEstadoDeZona;
   protected readonly textoDePausa = textoDePausa;

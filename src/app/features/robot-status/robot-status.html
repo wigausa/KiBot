@@ -137,6 +137,17 @@
                   <div><dt>Temperatura del ordenador</dt><dd>{{ d.Status.Jetson?.TempC !== null && d.Status.Jetson?.TempC !== undefined ? (d.Status.Jetson!.TempC | number: '1.0-1') + ' °C' : '—' }}</dd></div>
                 </dl>
 
+                <!-- M3: un borde cuya geometría en el robot no cuadra con el plano. Solo informa. -->
+                @if ((d.EdgeWarnings ?? []).length > 0) {
+                  <h3 class="subtitulo">Bordes descuadrados</h3>
+                  <ul class="avisos" aria-label="Bordes descuadrados">
+                    @for (w of d.EdgeWarnings; track w.Section) {
+                      <li>{{ textoDeDescuadre(w) }}</li>
+                    }
+                  </ul>
+                  <p class="dato">El robot y el plano no coinciden en estos bordes: revisa sus anclas en el sitio. No se corrige solo.</p>
+                }
+
                 <h3 class="subtitulo">Cambios recientes</h3>
                 @if ((d.Recent ?? []).length === 0) {
                   <p class="aviso">Sin cambios de estado ni avisos en los últimos 30 días.</p>

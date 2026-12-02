@@ -12,7 +12,7 @@ import { KiBotLoadingIndicator } from '../../shared/ui/kibot-loading-indicator/k
 import { KiBotSelect, KiBotSelectOpcion } from '../../shared/ui/kibot-select/kibot-select';
 import { KiBotTab, KiBotTabs } from '../../shared/ui/kibot-tabs/kibot-tabs';
 import { rejillaDelMapa } from '../box-search/box-search';
-import { RobotSearchStatus, textoDeBusqueda, textoDeFinDeZona } from '../robot/robot.models';
+import { BUSQUEDA_SIN_BORDES, RobotSearchStatus, textoDeBusqueda, textoDeFinDeZona } from '../robot/robot.models';
 import { PlanCanvas } from '../warehouse-map/plan-canvas/plan-canvas';
 import { RobotSearchStore } from './robot-search.store';
 
@@ -74,7 +74,12 @@ export class RobotSearchPage implements OnInit {
   });
 
   protected readonly opcionesDeZona = computed<KiBotSelectOpcion[]>(() =>
-    this.store.zonas().map((z) => ({ id: z.IdZone, nombre: z.Name }))
+    this.store.zonas().map((z) => ({
+      id: z.IdZone,
+      nombre: z.Name,
+      // Un tramo de borde no se ofrece: se ve, pero no se puede elegir (Fase B).
+      motivo: this.store.zonasDeBorde().has(z.IdZone) ? BUSQUEDA_SIN_BORDES : null
+    }))
   );
 
   protected readonly opcionesDeRobot = computed<KiBotSelectOpcion[]>(() =>

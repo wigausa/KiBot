@@ -18,7 +18,13 @@ import { InventoryDetail } from '../inventories/inventory-detail';
 import { RobotContextStore } from '../robot/robot-context.store';
 import { PlanCanvas } from '../warehouse-map/plan-canvas/plan-canvas';
 import { InventoryTrack } from './inventory-track';
-import { FILAS_POR_PAGINA, FiltrosDeLecturas, InventoryReadingsStore, ZonaConsultable } from './inventory-readings.store';
+import {
+  FILAS_POR_PAGINA,
+  FiltrosDeLecturas,
+  InventoryReadingsStore,
+  valorDePasillo,
+  ZonaConsultable
+} from './inventory-readings.store';
 
 export type PestanaDeInventario = 'ficha' | 'recorrido' | 'cajas';
 
@@ -94,7 +100,11 @@ export class InventoryReadings {
   });
 
   protected readonly opcionesDePasillo = computed<KiBotSelectOpcion[]>(() =>
-    this.store.pasillos().map((p) => ({ id: p, nombre: `Pasillo ${p}` }))
+    [
+      ...this.store.pasillos().map((p) => ({ id: p, nombre: `Pasillo ${p}` })),
+      // Los tramos de borde, por su código: no tienen número de pasillo.
+      ...this.store.bordes().map((b) => ({ id: b, nombre: `Borde ${b}` }))
+    ]
   );
 
   protected readonly opcionesDeLado: KiBotSelectOpcion[] = [
@@ -149,7 +159,7 @@ export class InventoryReadings {
   }
 
   protected fijar<K extends keyof FiltrosDeLecturas>(clave: K, valor: KiBotOpcionId | null): void {
-    const v = valor === null || valor === '' ? null : clave === 'pasillo' ? Number(valor) : valor;
+    const v = valor === null || valor === '' ? null : clave === 'pasillo' ? valorDePasillo(valor) : valor;
     this.store.fijarFiltro({ [clave]: v } as Partial<FiltrosDeLecturas>);
   }
 

@@ -7,7 +7,7 @@ import { KiBotErrorState } from '../../shared/ui/kibot-error-state/kibot-error-s
 import { KiBotLoadingIndicator } from '../../shared/ui/kibot-loading-indicator/kibot-loading-indicator';
 import { PlanCanvas, RejillaDelPlano } from '../warehouse-map/plan-canvas/plan-canvas';
 import { WarehouseMap } from '../warehouse-map/warehouse-map.models';
-import { ladoTexto } from '../robot/robot.models';
+import { esTramoBorde, ladoTexto } from '../robot/robot.models';
 import { BoxSearchStore } from './box-search.store';
 
 /**
@@ -15,14 +15,16 @@ import { BoxSearchStore } from './box-search.store';
  * solo hay el mapa, y basta con sus segmentos para que el marco del lienzo quede bien encuadrado.
  */
 export function rejillaDelMapa(mapa: WarehouseMap): RejillaDelPlano {
-  const caras = mapa.ShelvingUnits.flatMap((u) => u.Faces);
+  // Los racks de un tramo de borde (`BORDE`, 2,74 m) no son de la rejilla: no cuentan ni miden.
+  const deLaRejilla = mapa.ShelvingUnits.filter((u) => !u.Faces.some((f) => esTramoBorde(f.Tramo)));
+  const caras = deLaRejilla.flatMap((u) => u.Faces);
   const tramo = (t: string) =>
     Math.max(0, ...caras.filter((c) => c.Tramo?.toUpperCase() === t).map((c) => c.Segment ?? 0));
 
   return {
     inferior: tramo('INFERIOR'),
     superior: tramo('SUPERIOR'),
-    largoSegmento: mapa.ShelvingUnits[0]?.Length ?? 1,
+    largoSegmento: deLaRejilla[0]?.Length ?? 1,
     hueco: 0
   };
 }

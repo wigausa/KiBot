@@ -149,10 +149,10 @@
                 <p class="dato">Ninguno terminado todavía.</p>
               } @else {
                 <ul class="tramos">
-                  @for (t of r.value.Tramos; track t.Aisle + t.Tramo) {
+                  @for (t of r.value.Tramos; track (t.AisleId ?? t.Aisle) + t.Tramo) {
                     <li class="tramos__fila">
                       <span class="tramos__marca" [class.tramos__marca--completo]="t.Status?.toUpperCase() === 'COMPLETO'"></span>
-                      Pasillo {{ t.Aisle }} · {{ t.Tramo.toLowerCase() }}
+                      {{ tramoTexto(t) }}
                       <span class="dato">{{ t.CoveredAt | date: 'HH:mm' }}</span>
                     </li>
                   }

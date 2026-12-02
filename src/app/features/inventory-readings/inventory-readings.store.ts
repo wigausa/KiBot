@@ -12,6 +12,7 @@ import {
   ladoTexto,
   nivelDeConfianza,
   pasilloTexto,
+  seccionDe,
   textoDeConfianza,
   tramoTexto
 } from '../robot/robot.models';
@@ -27,7 +28,8 @@ export type ZonaConsultable = number | 'none';
 /** Los filtros activos: trabajan sobre lo ya consultado, sin volver a pedir. */
 export interface FiltrosDeLecturas {
   readonly texto: string;
-  readonly pasillo: number | null;
+  /** Un pasillo por su número, o un tramo de borde por su código (`C2`). */
+  readonly pasillo: number | string | null;
   readonly lado: 'left' | 'right' | null;
   readonly estado: 'Resolved' | 'Ambiguous' | null;
   readonly confianza: NivelDeConfianza | null;
@@ -136,7 +138,7 @@ export class InventoryReadingsStore {
     return this.cajas().filter(
       (c) =>
         (texto === '' || c.Epc.toUpperCase().includes(texto) || (c.Code ?? '').toUpperCase().includes(texto)) &&
-        (f.pasillo === null || c.AisleNumber === f.pasillo) &&
+        (f.pasillo === null || esDelPasillo(c, f.pasillo)) &&
         (f.lado === null || c.RackSide === f.lado) &&
         (f.estado === null || c.Status === f.estado) &&
         (f.confianza === null || nivelDeConfianza(c) === f.confianza)
@@ -169,11 +171,21 @@ export class InventoryReadingsStore {
     return { total: f.length, ubicadas: f.length - ambiguas, ambiguas, traidas: this.cajas().length };
   });
 
-  /** Los pasillos que hay en lo consultado, para el filtro. */
+  /** Los pasillos que hay en lo consultado, para el filtro. Las cajas de un borde no cuentan. */
   readonly pasillos = computed(() =>
-    [...new Set(this.cajas().map((c) => c.AisleNumber).filter((n): n is number => n !== null && n !== undefined))].sort(
-      (a, b) => a - b
-    )
+    [
+      ...new Set(
+        this.cajas()
+          .filter((c) => seccionDe(c) === null)
+          .map((c) => c.AisleNumber)
+          .filter((n): n is number => n !== null && n !== undefined)
+      )
+    ].sort((a, b) => a - b)
+  );
+
+  /** Los tramos de borde que hay en lo consultado (`C1A`, `C2`), para el filtro. */
+  readonly bordes = computed(() =>
+    [...new Set(this.cajas().map((c) => seccionDe(c)).filter((s): s is string => s !== null))].sort()
   );
 
   /** Los filtros aplicados, para enseñarlos como chips que se quitan. */
@@ -181,7 +193,8 @@ export class InventoryReadingsStore {
     const f = this.filtros();
     const chips: { clave: keyof FiltrosDeLecturas; texto: string }[] = [];
     if (f.texto.trim() !== '') chips.push({ clave: 'texto', texto: `«${f.texto.trim()}»` });
-    if (f.pasillo !== null) chips.push({ clave: 'pasillo', texto: `Pasillo ${f.pasillo}` });
+    if (f.pasillo !== null)
+      chips.push({ clave: 'pasillo', texto: typeof f.pasillo === 'string' ? `Borde ${f.pasillo}` : `Pasillo ${f.pasillo}` });
     if (f.lado !== null) chips.push({ clave: 'lado', texto: ladoTexto(f.lado) });
     if (f.estado !== null) chips.push({ clave: 'estado', texto: f.estado === 'Resolved' ? 'Ubicadas' : 'Ambiguas' });
     if (f.confianza !== null) chips.push({ clave: 'confianza', texto: `Confianza ${f.confianza}` });
@@ -303,7 +316,7 @@ export class InventoryReadingsStore {
       codigo: c.Code ?? null,
       zona: this.nombreDeZona(c.IdZone),
       estado: c.Status === 'Ambiguous' ? 'Ambigua' : 'Ubicada',
-      pasillo: pasilloTexto(c.AisleNumber ?? null),
+      pasillo: pasilloTexto(c.AisleNumber ?? null, null, seccionDe(c)),
       lado: c.RackSide ? ladoTexto(c.RackSide) : '—',
       tramo: tramoTexto(c.Tramo),
       segmento: c.Segment === null || c.Segment === undefined ? '—' : String(c.Segment),
@@ -317,4 +330,15 @@ export class InventoryReadingsStore {
       rackSide: c.RackSide ?? null
     };
   }
+}
+
+/** Si una caja es de ese pasillo (número) o de ese tramo de borde (código, por su `Section`). */
+export function esDelPasillo(c: RobotInventoryBox, pasillo: number | string): boolean {
+  const borde = seccionDe(c);
+  return typeof pasillo === 'string' ? borde === pasillo.toUpperCase() : borde === null && c.AisleNumber === pasillo;
+}
+
+/** Lo que llega del filtro de pasillo: un número, o el código de un borde. */
+export function valorDePasillo(valor: number | string): number | string {
+  return typeof valor === 'number' || /^\d+$/.test(valor) ? Number(valor) : valor;
 }

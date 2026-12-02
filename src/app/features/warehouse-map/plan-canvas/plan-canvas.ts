@@ -311,10 +311,16 @@ export interface RobotEnElPlano extends PuntoDelRecorrido {
 
 /** Cómo quedó un tramo del recorrido, para pintarlo sobre el eje de su pasillo. */
 export interface TramoDelRecorrido {
-  /** `P18`. */
+  /** `P18`, o `C2` en un tramo de borde. */
   readonly aisleId: string;
-  readonly tramo: 'INFERIOR' | 'SUPERIOR' | string;
+  readonly tramo: 'INFERIOR' | 'SUPERIOR' | 'BORDE' | string;
   readonly estado: 'completo' | 'parcial' | 'pendiente' | 'recorriendo';
+  /**
+   * En un borde, la recta de su `.1` a su `.i` como la manda el backend (`[x, y]` del plano). Sin
+   * ella se toman las anclas `.1` e `.I` de la franja.
+   */
+  readonly p1?: readonly [number, number] | null;
+  readonly pi?: readonly [number, number] | null;
 }
 
 /** Lo que mide la rejilla, para poder dibujar el marco aunque el plano esté vacío. */
@@ -580,6 +586,11 @@ export class PlanCanvas {
   protected readonly lineasDeTramo = computed(() => {
     const porPasillo = new Map(this.pasillos().map((a) => [a.AisleId, a]));
     return this.tramos().flatMap((t) => {
+      if (t.p1 && t.pi) {
+        const [x1, y1] = t.p1;
+        const [x2, y2] = t.pi;
+        return [{ id: `${t.aisleId}-${t.tramo}`, estado: t.estado, x1, y1: this.yDe(y1), x2, y2: this.yDe(y2) }];
+      }
       const pasillo = porPasillo.get(t.aisleId);
       if (!pasillo) return [];
       const ancla = (codigo: string) => pasillo.Anchors.find((a) => codigoDeAncla(a) === codigo);
