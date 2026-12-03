@@ -153,6 +153,7 @@ export class RobotControl implements OnInit, OnDestroy {
         numero: i + 1,
         nombre: nombres.get(id) ?? enTanda?.Name ?? `Zona ${id}`,
         avance: avanceDe(p),
+        cargando: this.store.zonaCargando(id),
         estado: enTanda ? textoDeEstadoDeZona(enTanda.State) : 'Pendiente',
         actual: !!t && t.Status === 'Running' && t.Zones[t.Current]?.IdZone === id
       };
@@ -331,7 +332,11 @@ export class RobotControl implements OnInit, OnDestroy {
     if (
       await this.confirmar.preguntar({
         titulo: '¿Mandar el robot a casa?',
-        mensaje: 'Vuelve a su estación de carga. Se detiene la tanda y no se recorren las zonas que faltan.',
+        mensaje:
+          this.store.enMarcha() !== null
+            ? 'Vuelve a su estación de carga ya. Se detiene la tanda, no se recorren las zonas que faltan y el ' +
+              'tramo a medias no se entrega (Detener sí lo entrega).'
+            : 'Vuelve a su estación de carga.',
         aceptar: 'Volver a casa'
       })
     ) {

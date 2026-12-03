@@ -458,6 +458,9 @@
     @if (ruta().length > 1) {
       <polyline class="ruta" [attr.points]="puntosDeRuta()" [attr.stroke-width]="trazo() * 6" />
     }
+    @for (r of rutasDibujadas(); track r.id) {
+      <polyline class="ruta" [style.stroke]="r.color" [attr.points]="r.puntos" [attr.stroke-width]="trazo() * 6" />
+    }
     @for (m of marcasDibujadas(); track m.etiqueta) {
       <g
         class="marca"

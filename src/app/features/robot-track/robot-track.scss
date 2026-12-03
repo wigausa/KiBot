@@ -161,3 +161,38 @@
   font-size: var(--kibot-font-size-subtitle);
   color: var(--kibot-warning-text);
 }
+
+// «Todo el recorrido»: la leyenda de colores y el recorrido de cada tramo.
+.leyenda {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kibot-spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--kibot-font-size-subtitle);
+}
+
+.leyenda__fila {
+  display: flex;
+  align-items: center;
+  gap: var(--kibot-spacing-2);
+}
+
+.leyenda__color {
+  flex: none;
+  width: var(--kibot-spacing-4);
+  height: var(--kibot-spacing-1);
+  border-radius: var(--kibot-radius-full);
+}
+
+.tramos__recorrido {
+  overflow: hidden;
+  max-width: 12rem;
+  padding-left: var(--kibot-spacing-2);
+  border-left: var(--kibot-spacing-1) solid var(--kibot-line);
+  color: var(--kibot-fg-muted);
+  font-size: var(--kibot-font-size-subtitle);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

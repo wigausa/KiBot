@@ -7,7 +7,7 @@ import { KiBotLoadingIndicator } from '../../shared/ui/kibot-loading-indicator/k
 import { rejillaDelMapa } from '../box-search/box-search';
 import { direccionDeBorde, RobotTrackTramo, seccionDe, textoDeEstado } from '../robot/robot.models';
 import { PlanCanvas } from '../warehouse-map/plan-canvas/plan-canvas';
-import { RobotTrackStore, VELOCIDADES, Velocidad } from './robot-track.store';
+import { RecorridoAPedir, RobotTrackStore, VELOCIDADES, Velocidad } from './robot-track.store';
 
 /**
  * Recorrido: por dónde va el robot sobre el plano, en vivo, y su repetición cuando termina. Como la
@@ -33,6 +33,11 @@ export class RobotTrack implements OnInit {
   readonly robotId = input<number | null>(null);
   /** Un recorrido concreto (el último de la zona elegida). Sin él, el abierto o el último del robot. */
   readonly runId = input<string | null>(null);
+  /**
+   * «Todo el recorrido» (2026-12-03): varios recorridos juntos en el mismo plano. Con él, `robotId` y
+   * `runId` no cuentan: cada recorrido lleva su robot.
+   */
+  readonly recorridos = input<readonly RecorridoAPedir[] | null>(null);
   readonly embebido = input(false);
 
   constructor() {
@@ -41,10 +46,16 @@ export class RobotTrack implements OnInit {
       const inv = this.inventarioId();
       const robot = this.robotId();
       const run = this.runId();
+      const todos = this.recorridos();
       const listo = this.store.inventarios().status === 'ready';
       if (!this.embebido() || !listo) return;
-      untracked(() => void this.seguir(inv, robot, run));
+      untracked(() => void this.seguir(inv, robot, run, todos));
     });
+  }
+
+  /** El color de un recorrido de «Todo», como el de su trazo. */
+  protected colorDe(color: number | null): string | null {
+    return color === null ? null : `var(--kibot-zona-${color})`;
   }
 
   protected readonly rejilla = computed(() => {
@@ -73,7 +84,23 @@ export class RobotTrack implements OnInit {
     void this.store.cargar();
   }
 
-  private async seguir(inv: string | null, robot: number | null, run: string | null): Promise<void> {
+  private async seguir(
+    inv: string | null,
+    robot: number | null,
+    run: string | null,
+    todos: readonly RecorridoAPedir[] | null
+  ): Promise<void> {
+    if (todos !== null && inv !== null) {
+      await this.store.verTodo(inv, todos);
+      return;
+    }
+    if (this.store.todo() !== null) {
+      // De «Todo» a uno: se carga desde cero, como al elegir inventario.
+      this.store.runId.set(run);
+      await this.store.elegirInventario(inv);
+      if (robot !== this.store.robotId()) await this.store.elegirRobot(robot);
+      return;
+    }
     if (inv !== this.store.inventarioId() || robot !== this.store.robotId()) {
       // El recorrido pedido se fija ANTES de elegir: así la primera carga ya es la de la zona.
       this.store.runId.set(run);

@@ -74,6 +74,8 @@ export class RobotControlStore implements OnDestroy {
   readonly zonaVista = signal<number | null>(null);
   private readonly _progresoPorZona = signal<ReadonlyMap<number, RobotProgress>>(new Map());
   readonly progresoPorZona = this._progresoPorZona.asReadonly();
+  /** Las zonas cuyo avance se está pidiendo ahora mismo. */
+  private readonly _pidiendo = signal<ReadonlySet<number>>(new Set());
 
   private temporizador: ReturnType<typeof setInterval> | null = null;
 
@@ -221,6 +223,77 @@ export class RobotControlStore implements OnDestroy {
     return t && t.Zones.length > 0 ? t.Zones.map((z) => z.IdZone) : this.zonasMarcadas();
   });
 
+  /**
+   * Si una zona todavía no tiene su avance y se está pidiendo (o aún no se sabe qué zonas cuenta
+   * General porque la tanda está llegando): la pantalla enseña «cargando» y no un 0 % que no es.
+   */
+  zonaCargando(id: number): boolean {
+    return !this._progresoPorZona().has(id) && (this._pidiendo().has(id) || this._tanda().status === 'loading');
+  }
+
+  /**
+   * El avance de la vista está llegando (puntos 1 y 2, 2026-12-03): en una zona, el suyo; en General,
+   * el de alguna de sus zonas, o la tanda misma (sin ella no se sabe qué zonas cuentan). Lo ya traído
+   * se sigue enseñando mientras se refresca: no hay parpadeo a 0 %.
+   */
+  readonly cargandoAvance = computed(() => {
+    if (this.inventarioId() === null) return false;
+    const z = this.zonaVista();
+    if (z !== null) return this.zonaCargando(z);
+    if (this.robotId() !== null && this._tanda().status === 'loading') return true;
+    return this.zonasDeGeneral().some((id) => this.zonaCargando(id));
+  });
+
+  /** El robot, según su último latido con señal: dónde está y qué hace. Nulo si no hay señal. */
+  private readonly robotAhora = computed(() => {
+    const l = this._latido();
+    if (!l || l.Signal !== 'OK' || !l.Status) return null;
+    const s = l.Status;
+    const estado = (s.State ?? '').toUpperCase();
+    return {
+      enCasa: s.Pose?.Zone === 'DOCK' || estado === 'CHARGING' || estado === 'DOCKED' || !!s.Chassis?.Charging,
+      seta: estado === 'ESTOP' || !!s.Chassis?.EmergencyStop,
+      volviendo: (s.Activity ?? '').toUpperCase() === 'RETURNING' || s.Mission?.Status === 'RETURNING',
+      conMision: !!s.Mission && s.Mission.Status !== 'FINISHED'
+    };
+  });
+
+  /**
+   * «Volver a casa» con tanda en marcha (punto 3, 2026-12-03). Solo con su misión viva —en marcha, en
+   * pausa o perdido—: arrancando, entre una zona y la siguiente o sin señal, un RTH choca con el START
+   * que la nube manda o se pierde. Con la seta pulsada el robot lo rechaza (`ESTOP`).
+   */
+  private readonly casaEnTanda = computed<{ casa: boolean; motivo: string | null }>(() => {
+    if (this.volviendo()) return { casa: false, motivo: 'El robot vuelve a casa.' };
+    const ahora = this.robotAhora();
+    if (ahora?.seta) return { casa: false, motivo: 'Seta de emergencia pulsada: suéltala para poder mandarlo a casa.' };
+    if (this.arrancando()) return { casa: false, motivo: null };
+    if (this.mision() === null) {
+      return {
+        casa: false,
+        motivo:
+          ahora === null
+            ? 'Sin señal del robot: no se le puede mandar a casa hasta que vuelva a latir.'
+            : 'El robot pasa a la siguiente zona: podrás mandarlo a casa cuando arranque, o detén el recorrido.'
+      };
+    }
+    return { casa: true, motivo: null };
+  });
+
+  /**
+   * «Volver a casa» sin tanda en marcha: solo si el robot está fuera del dock y sin misión (p. ej.
+   * tras Detener, que lo deja donde está). En casa, cargando, volviendo o sin señal, apagado.
+   */
+  private readonly casaSinTanda = computed<{ casa: boolean; motivo: string }>(() => {
+    const ahora = this.robotAhora();
+    if (ahora === null) return { casa: false, motivo: 'sin señal del robot no se le puede mandar a casa' };
+    if (ahora.enCasa) return { casa: false, motivo: 'el robot ya está en casa' };
+    if (ahora.volviendo) return { casa: false, motivo: 'el robot ya vuelve a casa' };
+    if (ahora.seta) return { casa: false, motivo: 'con la seta pulsada no se le puede mandar a casa' };
+    if (ahora.conMision) return { casa: false, motivo: 'el robot tiene una misión en curso' };
+    return { casa: true, motivo: 'el robot está fuera de casa: puedes mandarlo de vuelta' };
+  });
+
   /** Qué se puede pulsar en la vista que se mira (puntos 4 y 5: los 4 botones siempre a la vista). */
   readonly botones = computed<EstadoDeBotones>(() => {
     const enMarcha = this.enMarcha();
@@ -245,15 +318,16 @@ export class RobotControlStore implements OnDestroy {
     }
     if (enMarcha === null) {
       const hayZonas = this.zonaVista() !== null || this.zonasMarcadas().length > 0;
+      const casa = this.casaSinTanda();
       return {
         iniciar: hayZonas,
         reanudar: false,
         pausar: false,
         detener: false,
-        casa: false,
+        casa: casa.casa,
         motivo: hayZonas
-          ? 'Inicia el recorrido para poder pausarlo, detenerlo o mandar el robot a casa.'
-          : 'Elige las zonas del recorrido para poder iniciarlo.'
+          ? `Inicia el recorrido para poder pausarlo o detenerlo; ${casa.motivo}.`
+          : `Elige las zonas del recorrido para poder iniciarlo; ${casa.motivo}.`
       };
     }
     if (!this.tandaDeLaVista()) {
@@ -270,15 +344,18 @@ export class RobotControlStore implements OnDestroy {
     const pausa = this.enPausa();
     const volviendo = this.volviendo();
     const arrancando = this.arrancando();
+    const casa = this.casaEnTanda();
     return {
       iniciar: pausa,
       reanudar: pausa,
       pausar: !pausa && !volviendo && !arrancando,
       detener: true,
-      casa: !volviendo,
+      casa: casa.casa,
       motivo: volviendo
         ? 'El robot vuelve a casa.'
-        : arrancando
+        : casa.motivo !== null
+          ? casa.motivo
+          : arrancando
           ? 'El robot está preparando la misión: se podrá pausar cuando arranque.'
           : this.motivoDePausa() === 'POSE_RECOVERY'
             ? 'El robot se está reubicando en el mapa y se reanudará solo en unos segundos. Si reanudas ahora, ' +
@@ -315,6 +392,7 @@ export class RobotControlStore implements OnDestroy {
     this.robotId.set(null);
     this.zonasMarcadas.set([]);
     this._progresoPorZona.set(new Map());
+    this._pidiendo.set(new Set());
     this._tanda.set(OCIOSO);
     this._accion.set(OCIOSO);
     this.pararRefresco();
@@ -346,6 +424,7 @@ export class RobotControlStore implements OnDestroy {
   /** Las zonas de General de una vez (el multiselect ordenado). */
   fijarZonas(ids: readonly number[]): void {
     this.zonasMarcadas.set([...ids]);
+    this.traerLasQueFaltan();
   }
 
   /** Marcar la pone al final del recorrido; desmarcarla la quita y las de detrás suben. */
@@ -354,6 +433,15 @@ export class RobotControlStore implements OnDestroy {
     this.zonasMarcadas.set(
       actuales.includes(idZone) ? actuales.filter((z) => z !== idZone) : [...actuales, idZone]
     );
+    this.traerLasQueFaltan();
+  }
+
+  /** Sin tanda, General cuenta las marcadas: la que se acaba de marcar trae su avance (si ya lo tuvo). */
+  private traerLasQueFaltan(): void {
+    const inv = this.inventarioId();
+    if (inv === null || this.zonaVista() !== null) return;
+    const faltan = this.zonasDeGeneral().filter((id) => !this._progresoPorZona().has(id) && !this._pidiendo().has(id));
+    if (faltan.length > 0) void this.traerZonas(inv, faltan);
   }
 
   /** El número de la zona en el recorrido (1, 2…), o `null` si no está marcada. */
@@ -406,9 +494,27 @@ export class RobotControlStore implements OnDestroy {
     await this.ordenEnMarcha((inv, robot) => this.api.cancelar(inv, robot));
   }
 
-  /** Manda el robot al dock: también detiene la tanda. */
+  /**
+   * Manda el robot al dock: con tanda, también la detiene. Sin tanda (el robot quedó fuera de casa
+   * tras Detener) solo lo manda al dock: la respuesta no es una tanda, así que se vuelve a consultar.
+   */
   async volverAlDock(): Promise<void> {
-    await this.ordenEnMarcha((inv, robot) => this.api.volverAlDock(inv, robot));
+    if (this.enMarcha() !== null) {
+      await this.ordenEnMarcha((inv, robot) => this.api.volverAlDock(inv, robot));
+      return;
+    }
+    const inv = this.inventarioId();
+    const robot = this.robotId();
+    if (inv === null || robot === null || !this.botones().casa) return;
+    this._accion.set({ status: 'loading' });
+    try {
+      await this.api.volverAlDock(inv, robot);
+      if (this.inventarioId() !== inv || this.robotId() !== robot) return;
+      this._accion.set(OCIOSO);
+      await this.refrescarLatido(robot);
+    } catch (error) {
+      this._accion.set({ status: 'error', ...falloDeOrden(error) });
+    }
   }
 
   /**
@@ -508,18 +614,39 @@ export class RobotControlStore implements OnDestroy {
           // Un refresco que falla no tumba la pantalla: el siguiente lo vuelve a intentar.
         }
       })(),
-      ...zonas.map(async (id) => {
-        try {
-          const progreso = await this.api.progreso(inv, id);
-          if (this.inventarioId() !== inv) return;
-          const mapa = new Map(this._progresoPorZona());
-          mapa.set(id, progreso);
-          this._progresoPorZona.set(mapa);
-        } catch {
-          // Igual: el siguiente refresco lo vuelve a intentar.
+      this.traerZonas(inv, zonas)
+    ]);
+  }
+
+  /**
+   * El avance de esas zonas, marcadas como «pidiendo» mientras llega. Una petición que falla se
+   * reintenta una vez: con la tanda terminada no hay sondeo que lo vuelva a pedir, y sin esto General
+   * se quedaba sin el avance de esa zona hasta entrar en su pestaña.
+   */
+  private async traerZonas(inv: string, zonas: readonly number[]): Promise<void> {
+    if (zonas.length === 0) return;
+    this._pidiendo.set(new Set([...this._pidiendo(), ...zonas]));
+    await Promise.all(
+      zonas.map(async (id) => {
+        for (let intento = 0; intento < 2; intento++) {
+          try {
+            const progreso = await this.api.progreso(inv, id);
+            if (this.inventarioId() !== inv) return;
+            const mapa = new Map(this._progresoPorZona());
+            mapa.set(id, progreso);
+            this._progresoPorZona.set(mapa);
+            break;
+          } catch {
+            // Se reintenta una vez; después, el siguiente refresco (si lo hay) o volver a la pestaña.
+          }
+        }
+        if (this.inventarioId() === inv) {
+          const pidiendo = new Set(this._pidiendo());
+          pidiendo.delete(id);
+          this._pidiendo.set(pidiendo);
         }
       })
-    ]);
+    );
   }
 
   private async refrescarTanda(inv: string, robot: number): Promise<void> {

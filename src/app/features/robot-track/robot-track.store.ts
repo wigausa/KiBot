@@ -2,7 +2,7 @@ import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 
 import { apiFailure } from '../../core/http/api-error';
 import { RobotApiService } from '../robot/robot-api.service';
-import { RobotInventory, RobotTrack, RobotTrackPoint, robotsDe } from '../robot/robot.models';
+import { RobotInventory, RobotTrack, RobotTrackPoint, RobotTrackTramo, robotsDe } from '../robot/robot.models';
 import {
   PuntoDelRecorrido,
   RobotEnElPlano,
@@ -22,16 +22,58 @@ export const PASO_DE_REPETICION_MS = 100;
 export const VELOCIDADES = [1, 4, 16, 64] as const;
 export type Velocidad = (typeof VELOCIDADES)[number];
 
+/** Cuántos trazos se piden a la vez en «Todo el recorrido». */
+export const TOPE_DE_PETICIONES = 4;
+
+/**
+ * En la repetición de «Todo el recorrido», un hueco sin puntos más largo que esto (entre una zona y
+ * la siguiente, o entre dos días) se salta: a 64× un día entero tardaría más de 20 minutos.
+ */
+export const HUECO_DE_REPETICION_MS = 2 * 60 * 1000;
+
+/** Los colores de zona del plano (`--kibot-zona-0` … `-5`): uno por recorrido, en orden. */
+export const COLORES_DE_RECORRIDO = 6;
+
+/** Un recorrido que se pide para «Todo el recorrido»: su clave (`runId`), su robot y cómo se nombra. */
+export interface RecorridoAPedir {
+  readonly key: string;
+  readonly idDevice: number;
+  readonly etiqueta: string;
+}
+
+/** Un recorrido de «Todo», ya traído, con su color. */
+export interface RecorridoCargado extends RecorridoAPedir {
+  readonly color: number;
+  readonly track: RobotTrack;
+}
+
+/** Una línea de la lista de tramos: de qué recorrido es (en «Todo»), para decirlo al lado. */
+export interface TramoDeLaLista {
+  readonly clave: string;
+  readonly tramo: RobotTrackTramo;
+  readonly recorrido: string | null;
+  readonly color: number | null;
+}
+
+/** El trazo de un recorrido, para dibujarlo con su color en «Todo el recorrido». */
+export interface RutaDeRecorrido {
+  readonly id: string;
+  readonly color: number;
+  readonly puntos: readonly PuntoDelRecorrido[];
+}
+
 /** Un punto con su instante ya convertido, para no volver a leer fechas en cada fotograma. */
 interface Punto extends RobotTrackPoint {
   readonly t: number;
+  /** De qué recorrido es (su clave), en «Todo el recorrido»; vacío con uno solo. */
+  readonly run: string;
 }
 
 /**
  * Dónde estaba el robot en un instante: entre los dos puntos que lo rodean, a la parte
  * proporcional. El rumbo, el del punto anterior (el robot avanza hacia el siguiente).
  */
-export function robotEn(puntos: readonly Punto[], instante: number): RobotEnElPlano | null {
+export function robotEn(puntos: readonly (RobotTrackPoint & { readonly t: number })[], instante: number): RobotEnElPlano | null {
   if (puntos.length === 0 || instante < puntos[0].t) return null;
   let i = puntos.length - 1;
   while (i > 0 && puntos[i].t > instante) i--;
@@ -70,6 +112,15 @@ export class RobotTrackStore implements OnDestroy {
   /** Un recorrido concreto (el último de una zona, en Control). Nulo: el abierto o el último del robot. */
   readonly runId = signal<string | null>(null);
 
+  /**
+   * «Todo el recorrido» (2026-12-03): los recorridos que se ven juntos, en el mismo plano. Nulo: uno
+   * solo (el modo de siempre).
+   */
+  readonly todo = signal<readonly RecorridoAPedir[] | null>(null);
+  private readonly _varios = signal<readonly RecorridoCargado[]>([]);
+  /** Los recorridos de «Todo», con su color, para la leyenda. Vacío con uno solo. */
+  readonly varios = this._varios.asReadonly();
+
   /** El instante que se repite, en ms. Null: en vivo, el último punto. */
   readonly instante = signal<number | null>(null);
   readonly reproduciendo = signal(false);
@@ -103,7 +154,23 @@ export class RobotTrackStore implements OnDestroy {
     return t === null ? puntos : puntos.filter((p) => p.t <= t);
   });
 
-  readonly ruta = computed<readonly PuntoDelRecorrido[]>(() => this.visibles().map((p) => ({ x: p.X, y: p.Y })));
+  /** El trazo con un solo recorrido. En «Todo» va vacío: cada recorrido sale en `rutas`, con su color. */
+  readonly ruta = computed<readonly PuntoDelRecorrido[]>(() =>
+    this.todo() !== null ? [] : this.visibles().map((p) => ({ x: p.X, y: p.Y }))
+  );
+
+  /** En «Todo el recorrido», un trazo por recorrido, cada uno con su color. */
+  readonly rutas = computed<readonly RutaDeRecorrido[]>(() => {
+    if (this.todo() === null) return [];
+    const visibles = this.visibles();
+    return this._varios()
+      .map((c) => ({
+        id: c.key,
+        color: c.color,
+        puntos: visibles.filter((p) => p.run === c.key).map((p) => ({ x: p.X, y: p.Y }))
+      }))
+      .filter((r) => r.puntos.length > 1);
+  });
 
   readonly robot = computed<RobotEnElPlano | null>(() => {
     const t = this.instante();
@@ -137,7 +204,23 @@ export class RobotTrackStore implements OnDestroy {
       if (!hechos.some((h) => h.aisleId === aisleId && h.tramo.toUpperCase() === tramo.toUpperCase()))
         hechos.push({ aisleId, tramo, estado: 'recorriendo' });
     }
-    return hechos;
+    // En «Todo» el mismo tramo puede salir en dos recorridos: se pinta una vez, el mejor.
+    return this.todo() === null ? hechos : sinRepetir(hechos);
+  });
+
+  /** La lista de tramos del panel: en «Todo», cada uno con el recorrido al que pertenece. */
+  readonly listaDeTramos = computed<readonly TramoDeLaLista[]>(() => {
+    if (this.todo() !== null) {
+      return this._varios()
+        .flatMap((c) =>
+          c.track.Tramos.map((tramo, i) => ({ clave: `${c.key}-${i}`, tramo, recorrido: c.etiqueta, color: c.color }))
+        )
+        .sort((a, b) => Date.parse(a.tramo.CoveredAt) - Date.parse(b.tramo.CoveredAt));
+    }
+    const r = this._recorrido();
+    return r.status === 'ready'
+      ? r.value.Tramos.map((tramo, i) => ({ clave: String(i), tramo, recorrido: null, color: null }))
+      : [];
   });
 
   /** Puntos que no cuadran con el segmento que decía el robot, y los que salieron por la afín. */
@@ -155,6 +238,7 @@ export class RobotTrackStore implements OnDestroy {
 
   async elegirInventario(id: string | null): Promise<void> {
     this.parar();
+    this.salirDeTodo();
     this.inventarioId.set(id);
     this.robotId.set(null);
     this.limpiar();
@@ -164,6 +248,7 @@ export class RobotTrackStore implements OnDestroy {
 
   async elegirRobot(id: number | null): Promise<void> {
     this.parar();
+    this.salirDeTodo();
     this.robotId.set(id);
     this.limpiar();
     if (id !== null) await this.cargarRecorrido();
@@ -190,6 +275,47 @@ export class RobotTrackStore implements OnDestroy {
     }
   }
 
+  /**
+   * «Todo el recorrido»: trae el trazo de cada recorrido (como mucho `TOPE_DE_PETICIONES` a la vez) y
+   * los junta en el mismo plano, por orden de tiempo. Cada uno conserva su color y su transformación
+   * (la hace el backend por recorrido). Si alguno sigue abierto, se sondean los abiertos.
+   */
+  async verTodo(inv: string, recorridos: readonly RecorridoAPedir[]): Promise<void> {
+    this.parar();
+    this.inventarioId.set(inv);
+    this.robotId.set(null);
+    this.runId.set(null);
+    this.todo.set(recorridos);
+    this.limpiar();
+    if (recorridos.length === 0) return;
+
+    this._recorrido.set({ status: 'loading' });
+    try {
+      const tracks = await enParalelo(recorridos, TOPE_DE_PETICIONES, (r) => this.api.recorrido(inv, r.idDevice, r.key));
+      if (this.todo() !== recorridos) return;   // respuesta tardía: ya se mira otra cosa
+      const cargados = recorridos.map((r, i) => ({ ...r, color: i % COLORES_DE_RECORRIDO, track: tracks[i] }));
+      this.fijarVarios(cargados);
+      this._puntos.set(
+        cargados.flatMap((c) => conInstante(c.track.Points, c.key)).sort((a, b) => a.t - b.t)
+      );
+      const r = this._recorrido();
+      if (r.status === 'ready') await this.cargarMapa(r.value);
+
+      if (this.abierto()) this.empezarSondeo();
+      else this.instante.set(this.inicio());
+    } catch (error) {
+      if (this.todo() === recorridos) this._recorrido.set({ status: 'error', ...apiFailure(error) });
+    }
+  }
+
+  /** «Reintentar» tras un fallo: lo mismo que se miraba, uno o «Todo». */
+  async reintentar(): Promise<void> {
+    const todo = this.todo();
+    const inv = this.inventarioId();
+    if (todo !== null && inv !== null) await this.verTodo(inv, todo);
+    else await this.cargarRecorrido();
+  }
+
   /** Cambia al recorrido de una zona (o al del robot, con `null`) y lo carga. */
   async elegirRecorrido(runId: string | null): Promise<void> {
     if (runId === this.runId()) return;
@@ -201,6 +327,10 @@ export class RobotTrackStore implements OnDestroy {
 
   /** Los puntos nuevos desde el último. Si el recorrido cerró, para y deja la repetición lista. */
   async refrescar(): Promise<void> {
+    if (this.todo() !== null) {
+      await this.refrescarVarios();
+      return;
+    }
     const inv = this.inventarioId();
     const dev = this.robotId();
     const r = this._recorrido();
@@ -248,7 +378,8 @@ export class RobotTrackStore implements OnDestroy {
     const fin = this.fin();
     const t = this.instante();
     if (fin === null || t === null) return;
-    const siguiente = Math.min(fin, t + ms);
+    let siguiente = Math.min(fin, t + ms);
+    if (this.todo() !== null) siguiente = saltarHueco(this._puntos(), siguiente);
     this.instante.set(siguiente);
     if (siguiente >= fin) this.pausar();
   }
@@ -259,6 +390,47 @@ export class RobotTrackStore implements OnDestroy {
 
   ngOnDestroy(): void {
     this.parar();
+  }
+
+  /** Los puntos nuevos de cada recorrido abierto de «Todo». Cuando ninguno sigue abierto, para. */
+  private async refrescarVarios(): Promise<void> {
+    const inv = this.inventarioId();
+    const todo = this.todo();
+    if (inv === null || todo === null) return;
+    const abiertos = this._varios().filter((c) => c.track.Run.Status === 'OPEN');
+    try {
+      const nuevos = await enParalelo(abiertos, TOPE_DE_PETICIONES, (c) => {
+        const ultimo = this._puntos().filter((p) => p.run === c.key).at(-1)?.T ?? null;
+        return this.api.recorrido(inv, c.idDevice, c.track.RobotRunId ?? c.track.RunId ?? c.key, ultimo);
+      });
+      if (this.todo() !== todo) return;
+      this._refrescoFallido.set(false);
+      const porClave = new Map(abiertos.map((c, i) => [c.key, nuevos[i]] as const));
+      this.fijarVarios(this._varios().map((c) => (porClave.has(c.key) ? { ...c, track: porClave.get(c.key)! } : c)));
+      const vistos = new Set(this._puntos().map((p) => p.run + p.T + p.Source));
+      const sumados = abiertos.flatMap((c) =>
+        conInstante(porClave.get(c.key)!.Points, c.key).filter((p) => !vistos.has(p.run + p.T + p.Source))
+      );
+      if (sumados.length > 0) this._puntos.set([...this._puntos(), ...sumados].sort((a, b) => a.t - b.t));
+      if (!this.abierto()) {
+        this.pararSondeo();
+        this.instante.set(this.inicio());
+      }
+    } catch {
+      this._refrescoFallido.set(true);
+    }
+  }
+
+  /** Guarda los recorridos de «Todo» y el recorrido combinado que lee el resto de la pantalla. */
+  private fijarVarios(cargados: readonly RecorridoCargado[]): void {
+    this._varios.set(cargados);
+    const inv = this.inventarioId() ?? '';
+    this._recorrido.set({ status: 'ready', value: combinar(inv, cargados) });
+  }
+
+  private salirDeTodo(): void {
+    this.todo.set(null);
+    this._varios.set([]);
   }
 
   private async cargarMapa(recorrido: RobotTrack): Promise<void> {
@@ -306,8 +478,81 @@ export class RobotTrackStore implements OnDestroy {
   }
 }
 
-function conInstante(puntos: readonly RobotTrackPoint[]): Punto[] {
-  return puntos.map((p) => ({ ...p, t: Date.parse(p.T) })).sort((a, b) => a.t - b.t);
+function conInstante(puntos: readonly RobotTrackPoint[], run = ''): Punto[] {
+  return puntos.map((p) => ({ ...p, t: Date.parse(p.T), run })).sort((a, b) => a.t - b.t);
+}
+
+/**
+ * Los recorridos de «Todo» como uno solo, para lo que la pantalla lee de un recorrido: abierto si
+ * alguno lo está; de principio a fin; los tramos de todos; y de la transformación, lo peor de cada
+ * uno (las anclas del que menos tiene, el error del que más). El plano, el del primero que lo diga.
+ */
+export function combinar(inv: string, cargados: readonly RecorridoCargado[]): RobotTrack {
+  const tracks = cargados.map((c) => c.track);
+  const conPlano = tracks.find((t) => t.MapId) ?? tracks[0];
+  const fechas = (xs: (string | null)[]) => xs.filter((x): x is string => !!x).sort();
+  const abierto = tracks.some((t) => t.Run.Status === 'OPEN');
+  const rms = tracks.map((t) => t.Transform.RmsM).filter((x): x is number => x !== null);
+  return {
+    IdInventory: inv,
+    IdDevice: tracks[0]?.IdDevice ?? 0,
+    RunId: null,
+    RobotRunId: null,
+    MapId: conPlano?.MapId ?? null,
+    MapVersion: conPlano?.MapVersion ?? null,
+    Run: {
+      Status: abierto ? 'OPEN' : 'CLOSED',
+      StartedAt: fechas(tracks.map((t) => t.Run.StartedAt))[0] ?? null,
+      ClosedAt: abierto ? null : (fechas(tracks.map((t) => t.Run.ClosedAt)).at(-1) ?? null),
+      Reason: null
+    },
+    Transform: {
+      Pairs: tracks.length ? Math.min(...tracks.map((t) => t.Transform.Pairs)) : 0,
+      Triangles: tracks.length ? Math.min(...tracks.map((t) => t.Transform.Triangles)) : 0,
+      RmsM: rms.length ? Math.max(...rms) : null,
+      Reflected: tracks.some((t) => t.Transform.Reflected)
+    },
+    Points: [],
+    Tramos: tracks.flatMap((t) => t.Tramos)
+  };
+}
+
+/** Un tramo por pasillo y tramo: el completo gana al parcial y este al que se recorre. */
+function sinRepetir(tramos: readonly TramoDelRecorrido[]): TramoDelRecorrido[] {
+  const orden = { completo: 3, parcial: 2, recorriendo: 1, pendiente: 0 } as const;
+  const mejor = new Map<string, TramoDelRecorrido>();
+  for (const t of tramos) {
+    const clave = `${t.aisleId}-${t.tramo.toUpperCase()}`;
+    const otro = mejor.get(clave);
+    if (!otro || orden[t.estado] > orden[otro.estado]) mejor.set(clave, t);
+  }
+  return [...mejor.values()];
+}
+
+/**
+ * Si `instante` cae en un hueco sin puntos más largo que `HUECO_DE_REPETICION_MS`, el principio del
+ * siguiente tramo con puntos; si no, el mismo instante.
+ */
+export function saltarHueco(puntos: readonly { t: number }[], instante: number): number {
+  let i = -1;
+  for (let k = 0; k < puntos.length && puntos[k].t <= instante; k++) i = k;
+  const antes = puntos[i];
+  const despues = puntos[i + 1];
+  return antes && despues && despues.t - antes.t > HUECO_DE_REPETICION_MS ? despues.t : instante;
+}
+
+/** `hacer` sobre cada elemento, como mucho `tope` a la vez; los resultados, en el mismo orden. */
+export async function enParalelo<T, R>(elementos: readonly T[], tope: number, hacer: (x: T) => Promise<R>): Promise<R[]> {
+  const resultados = new Array<R>(elementos.length);
+  let siguiente = 0;
+  const trabajador = async () => {
+    while (siguiente < elementos.length) {
+      const i = siguiente++;
+      resultados[i] = await hacer(elementos[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(tope, elementos.length) }, trabajador));
+  return resultados;
 }
 
 /**

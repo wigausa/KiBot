@@ -165,7 +165,11 @@
                 </div>
 
                 <div class="progreso__cifra">
-                  <span class="progreso__porcentaje">{{ store.avanceDeLaVista() | number: '1.0-0' }} %</span>
+                  @if (store.cargandoAvance()) {
+                    <kibot-loading-indicator [size]="32" />
+                  } @else {
+                    <span class="progreso__porcentaje">{{ store.avanceDeLaVista() | number: '1.0-0' }} %</span>
+                  }
                   <span class="dato">
                     @if (store.zonaVista() !== null) {
                       @if (store.progresoDeLaVista(); as p) {
@@ -174,7 +178,7 @@
                         } @else {
                           {{ p.CoveredSides }} de {{ p.TotalSides }} caras
                         }
-                      } @else {
+                      } @else if (!store.cargandoAvance()) {
                         Sin datos todavía
                       }
                     } @else {
@@ -183,8 +187,9 @@
                   </span>
                 </div>
                 <div class="barra barra--grande" role="progressbar" aria-valuemin="0" aria-valuemax="100"
-                     [attr.aria-valuenow]="store.avanceDeLaVista() | number: '1.0-0'" aria-label="Avance del recorrido">
-                  <div class="barra__relleno" [style.width.%]="store.avanceDeLaVista()"></div>
+                     [attr.aria-valuenow]="store.cargandoAvance() ? null : (store.avanceDeLaVista() | number: '1.0-0')"
+                     [attr.aria-busy]="store.cargandoAvance()" aria-label="Avance del recorrido">
+                  <div class="barra__relleno" [style.width.%]="store.cargandoAvance() ? 0 : store.avanceDeLaVista()"></div>
                 </div>
               </div>
 
@@ -195,8 +200,12 @@
                     <li class="fila" [class.fila--actual]="f.actual">
                       <span class="fila__orden">{{ f.numero }}</span>
                       <span class="fila__nombre">{{ f.nombre }}</span>
-                      <div class="barra fila__barra"><div class="barra__relleno" [style.width.%]="f.avance"></div></div>
-                      <span class="fila__pct">{{ f.avance | number: '1.0-0' }} %</span>
+                      <div class="barra fila__barra"><div class="barra__relleno" [style.width.%]="f.cargando ? 0 : f.avance"></div></div>
+                      @if (f.cargando) {
+                        <span class="fila__pct"><kibot-loading-indicator [size]="16" /></span>
+                      } @else {
+                        <span class="fila__pct">{{ f.avance | number: '1.0-0' }} %</span>
+                      }
                       <span class="fila__estado">{{ f.estado }}</span>
                     </li>
                   }

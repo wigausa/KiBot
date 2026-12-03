@@ -506,7 +506,9 @@ describe('RobotControlStore', () => {
 
   it('con la tanda en marcha en esa zona se puede pausar, detener y mandar a casa, pero no iniciar', async () => {
     api.tandaActual = tanda('Running', [1]);
+    api.latidoActual = latido({ RunId: 'run-1', Status: 'RUNNING' });
     await conRobot();
+    await store.refrescar();
     store.verZona(1);
 
     const b = store.botones();
@@ -553,5 +555,174 @@ describe('RobotControlStore', () => {
     store.verZona(3);
 
     expect(store.parteDeGeneral()).toEqual({ numero: 2, total: 2, enMarcha: true });
+  });
+  // --- 2026-12-03: el avance de General, el indicador de carga y «Volver a casa» ---------------
+
+  it('General con la tanda terminada trae el avance de todas sus zonas al entrar (sin sondeo)', async () => {
+    api.tandaActual = tanda('Done', [1, 3]);
+    await conRobot();
+
+    expect([...store.progresoPorZona().keys()].sort()).toEqual([1, 3]);
+    expect(store.cargandoAvance()).toBeFalse();
+    expect(store.avanceDeLaVista()).toBeCloseTo(37.5, 5);
+  });
+
+  it('una zona cuyo avance falla una vez se reintenta: General no se queda en 0 %', async () => {
+    api.tandaActual = tanda('Done', [1, 3]);
+    let fallos = 1;
+    const original = api.progreso.bind(api);
+    api.progreso = async (inv: string, zona: number | null = null) => {
+      if (zona === 3 && fallos-- > 0) throw new Error('5xx');
+      return original(inv, zona);
+    };
+    await conRobot();
+
+    expect(store.progresoPorZona().has(3)).toBeTrue();
+    expect(store.avanceDeLaVista()).toBeCloseTo(37.5, 5);
+  });
+
+  it('mientras llega el avance dice «cargando» y no un 0 %; al llegar, el porcentaje', async () => {
+    api.tandaActual = tanda('Done', [1, 3]);
+    const pendientes: (() => void)[] = [];
+    const original = api.progreso.bind(api);
+    api.progreso = (inv: string, zona: number | null = null) =>
+      zona === null ? original(inv, zona) : new Promise((ok) => pendientes.push(() => void original(inv, zona).then(ok)));
+
+    store.elegirInventario('inv-1');
+    const eligiendo = store.elegirRobot(7);
+    // La tanda llega y se piden las zonas: todavía sin respuesta.
+    for (let i = 0; i < 5 && pendientes.length < 2; i++) await new Promise((r) => setTimeout(r));
+    expect(store.cargandoAvance()).toBeTrue();
+    expect(store.zonaCargando(1)).toBeTrue();
+
+    pendientes.forEach((f) => f());
+    await eligiendo;
+    expect(store.cargandoAvance()).toBeFalse();
+    expect(store.avanceDeLaVista()).toBeCloseTo(37.5, 5);
+  });
+
+  it('en la pestaña de una zona, «cargando» hasta que llega su avance; después no vuelve a parpadear', async () => {
+    await conRobot();
+    store.verZona(1);
+    expect(store.cargandoAvance()).toBeTrue();
+    await new Promise((r) => setTimeout(r));
+    expect(store.cargandoAvance()).toBeFalse();
+
+    // De vuelta a la zona ya traída: se refresca sin pasar por «cargando».
+    store.verZona(null);
+    store.verZona(1);
+    expect(store.cargandoAvance()).toBeFalse();
+  });
+
+  describe('«Volver a casa» (RTH)', () => {
+    /** Un latido sin misión, con el robot donde se diga. */
+    function quieto(zona: 'DOCK' | 'CORRIDOR', estado = 'STOPPED', signal: 'OK' | 'NO_SIGNAL' = 'OK'): RobotStatusView {
+      const base = latido({ RunId: 'x', Status: 'RUNNING' });
+      return {
+        ...base,
+        Signal: signal,
+        Status: {
+          ...base.Status,
+          State: estado,
+          Activity: 'IDLE',
+          Mission: null,
+          Pose: { X: 1, Y: 2, Heading: 0, Zone: zona, Cooler: null, Aisle: null, Tramo: null, Segment: null }
+        }
+      };
+    }
+
+    async function enTanda(mision: Parameters<typeof latido>[0] | null, cambios: Partial<RobotBatchView> = {}): Promise<void> {
+      api.tandaActual = tanda('Running', [1, 3], cambios);
+      api.latidoActual = mision ? latido(mision) : null;
+      await conRobot();
+      await store.refrescar();
+    }
+
+    it('con la misión en marcha, en pausa o perdido, sí', async () => {
+      await enTanda({ RunId: 'run-1', Status: 'RUNNING' });
+      expect(store.botones().casa).toBeTrue();
+
+      api.latidoActual = latido({ RunId: 'run-1', Status: 'PAUSED', PauseReason: 'OPERATOR' });
+      await store.refrescar();
+      expect(store.botones().casa).toBeTrue();
+
+      api.latidoActual = latido({ RunId: 'run-1', Status: 'PAUSED', PauseReason: 'POSE_LOST' }, { alertas: ['POSE_LOST'] });
+      await store.refrescar();
+      expect(store.perdido()).toBeTrue();
+      expect(store.botones().casa).toBeTrue();
+    });
+
+    it('volviendo a casa, no', async () => {
+      await enTanda({ RunId: 'run-1', Status: 'RETURNING' });
+      expect(store.botones().casa).toBeFalse();
+      expect(store.botones().motivo).toContain('vuelve a casa');
+    });
+
+    it('arrancando la zona (START sin confirmar), no: chocaría con el START', async () => {
+      await enTanda({ RunId: 'run-1', Status: 'PREPARING' }, {
+        LastAck: { CommandId: 'c', Command: 'START', Status: 'PENDING', Reason: null, Detail: null, Resolved: null, At: '', RequestedBy: null }
+      });
+      expect(store.arrancando()).toBeTrue();
+      expect(store.botones().casa).toBeFalse();
+      expect(store.botones().detener).toBeTrue();
+    });
+
+    it('entre una zona y la siguiente (el latido aún es de la anterior), no, y dice por qué', async () => {
+      await enTanda({ RunId: 'run-0', Status: 'RUNNING' });
+      expect(store.botones().casa).toBeFalse();
+      expect(store.botones().motivo).toContain('siguiente zona');
+    });
+
+    it('sin señal del robot, no', async () => {
+      await enTanda(null);
+      expect(store.botones().casa).toBeFalse();
+      expect(store.botones().motivo).toContain('Sin señal');
+    });
+
+    it('con la seta pulsada, no: el robot lo rechaza', async () => {
+      await enTanda({ RunId: 'run-1', Status: 'PAUSED', PauseReason: 'ESTOP' });
+      api.latidoActual = { ...latido({ RunId: 'run-1', Status: 'PAUSED', PauseReason: 'ESTOP' }) };
+      api.latidoActual.Status.State = 'ESTOP';
+      await store.refrescar();
+      expect(store.botones().casa).toBeFalse();
+      expect(store.botones().motivo).toContain('Seta');
+    });
+
+    it('sin tanda y con el robot en el dock o cargando, no', async () => {
+      api.latidoActual = quieto('DOCK');
+      await conRobot();
+      expect(store.botones().casa).toBeFalse();
+      expect(store.botones().motivo).toContain('ya está en casa');
+
+      api.latidoActual = quieto('CORRIDOR', 'CHARGING');
+      await store.refrescar();
+      expect(store.botones().casa).toBeFalse();
+    });
+
+    it('sin tanda y sin señal, no', async () => {
+      api.latidoActual = quieto('CORRIDOR', 'STOPPED', 'NO_SIGNAL');
+      await conRobot();
+      expect(store.botones().casa).toBeFalse();
+    });
+
+    it('sin tanda y con el robot fuera del dock (tras Detener), sí; y la orden va sin tanda', async () => {
+      api.tandaActual = tanda('Stopped', [1]);
+      api.latidoActual = quieto('CORRIDOR');
+      await conRobot();
+      expect(store.botones().casa).toBeTrue();
+      expect(store.botones().iniciar).toBeFalse();
+
+      await store.volverAlDock();
+      expect(api.ordenes).toEqual(['rth']);
+      // La tanda que se mira no se pisa con la respuesta de la orden.
+      expect(store.ultima()?.Status).toBe('Stopped');
+    });
+
+    it('con un recorrido de otro inventario o lanzado fuera, no', async () => {
+      api.latidoActual = latido({ RunId: 'suya', Status: 'RUNNING' });
+      await conRobot();
+      expect(store.recorridoSinTanda()).not.toBeNull();
+      expect(store.botones().casa).toBeFalse();
+    });
   });
 });
