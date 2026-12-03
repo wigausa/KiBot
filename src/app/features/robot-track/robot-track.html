@@ -62,7 +62,7 @@
           <kibot-loading-indicator [size]="32" label="Cargando el recorrido" />
         }
         @if (r.status === 'error') {
-          <kibot-error-state [message]="r.message" [details]="r.details" (retry)="store.cargarRecorrido()" />
+          <kibot-error-state [message]="r.message" [details]="r.details" (retry)="store.reintentar()" />
         }
         @if (r.status === 'ready') {
           <div class="vista">
@@ -80,6 +80,7 @@
                     [rejilla]="rejilla"
                     [editable]="false"
                     [ruta]="store.ruta()"
+                    [rutas]="store.rutas()"
                     [robot]="store.robot()"
                     [tramos]="store.tramos()"
                   />
@@ -144,16 +145,32 @@
                 }
               }
 
+              <!-- «Todo el recorrido»: cada recorrido con el color de su trazo. -->
+              @if (store.varios().length > 0) {
+                <h2 class="panel__titulo">Recorridos</h2>
+                <ul class="leyenda">
+                  @for (c of store.varios(); track c.key) {
+                    <li class="leyenda__fila">
+                      <span class="leyenda__color" [style.background]="colorDe(c.color)"></span>
+                      {{ c.etiqueta }}
+                    </li>
+                  }
+                </ul>
+              }
+
               <h2 class="panel__titulo">Tramos</h2>
-              @if (r.value.Tramos.length === 0) {
+              @if (store.listaDeTramos().length === 0) {
                 <p class="dato">Ninguno terminado todavía.</p>
               } @else {
                 <ul class="tramos">
-                  @for (t of r.value.Tramos; track (t.AisleId ?? t.Aisle) + t.Tramo) {
+                  @for (f of store.listaDeTramos(); track f.clave) {
                     <li class="tramos__fila">
-                      <span class="tramos__marca" [class.tramos__marca--completo]="t.Status?.toUpperCase() === 'COMPLETO'"></span>
-                      {{ tramoTexto(t) }}
-                      <span class="dato">{{ t.CoveredAt | date: 'HH:mm' }}</span>
+                      <span class="tramos__marca" [class.tramos__marca--completo]="f.tramo.Status?.toUpperCase() === 'COMPLETO'"></span>
+                      {{ tramoTexto(f.tramo) }}
+                      @if (f.recorrido) {
+                        <span class="tramos__recorrido" [style.border-color]="colorDe(f.color)" [title]="f.recorrido">{{ f.recorrido }}</span>
+                      }
+                      <span class="dato">{{ f.tramo.CoveredAt | date: 'HH:mm' }}</span>
                     </li>
                   }
                 </ul>

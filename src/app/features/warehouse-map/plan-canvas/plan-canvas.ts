@@ -514,6 +514,11 @@ export class PlanCanvas {
    * con la numeración hacia la izquierda se refleja junto al plano y sigue cayendo en su pasillo.
    */
   readonly ruta = input<readonly PuntoDelRecorrido[]>([]);
+  /**
+   * Varios trazos a la vez, cada uno con su color de zona (`--kibot-zona-N`): «Todo el recorrido» de
+   * un inventario, un recorrido por zona (2026-12-03).
+   */
+  readonly rutas = input<readonly { id: string; color: number; puntos: readonly PuntoDelRecorrido[] }[]>([]);
 
   /** Dónde está el robot ahora, o en el instante que se repite. Null: no se dibuja. */
   readonly robot = input<RobotEnElPlano | null>(null);
@@ -554,6 +559,14 @@ export class PlanCanvas {
       return [{ ...m, cx, cy: this.yDe(y) }];
     });
   });
+
+  protected readonly rutasDibujadas = computed(() =>
+    this.rutas().map((r) => ({
+      id: r.id,
+      color: `var(--kibot-zona-${r.color})`,
+      puntos: r.puntos.map((p) => `${p.x},${this.yDe(p.y)}`).join(' ')
+    }))
+  );
 
   protected readonly puntosDeRuta = computed(() =>
     this.ruta()
