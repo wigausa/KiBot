@@ -97,11 +97,15 @@ export function anclasDelMapa(mapa: WarehouseMap): Ancla[] {
   return [...numeradas, ...deBordes];
 }
 
-/** Las dos anclas de un tramo de borde, su `.1` y su `.i`, o nulo si el plano no las tiene. */
+/**
+ * Las dos anclas de un tramo de borde en el sentido en que se recorre, o nulo si el plano no las
+ * tiene. Un borde se recorre siempre de su `.i` a su `.1` (2026-12-02, decisión del usuario con el
+ * ingeniero del robot): `pC2.i → pC2.1`. No hay selector de sentido.
+ */
 export function anclasDelBorde(anclas: readonly Ancla[], seccion: string): [Ancla, Ancla] | null {
-  const a = anclas.find((x) => x.seccion === seccion && x.codigo.toUpperCase() === '1');
-  const b = anclas.find((x) => x.seccion === seccion && x.codigo.toUpperCase() === 'I');
-  return a && b ? [a, b] : null;
+  const uno = anclas.find((x) => x.seccion === seccion && x.codigo.toUpperCase() === '1');
+  const ii = anclas.find((x) => x.seccion === seccion && x.codigo.toUpperCase() === 'I');
+  return uno && ii ? [ii, uno] : null;
 }
 
 /** El rectángulo de dos anclas, como lo guarda el mapa: esquina mínima y esquina máxima. */
@@ -162,6 +166,10 @@ export function anclasDeLaGeocerca(anclas: readonly Ancla[], zona: WarehouseMapZ
     for (const b of anclas) {
       const g = caja(geocercaEntre(a, b));
       if (igual(g.minX, c.minX) && igual(g.minY, c.minY) && igual(g.maxX, c.maxX) && igual(g.maxY, c.maxY)) {
+        // Un borde, en el sentido en que se recorre: de su .i a su .1.
+        if (a.seccion && a.seccion === b.seccion && tramoDelPar(a, b) === 'inf') {
+          return a.codigo.toUpperCase() === 'I' ? [a, b] : [b, a];
+        }
         // La de menor pasillo y ordinal primero: así se lee de izquierda a derecha y de abajo arriba.
         return anclas.indexOf(a) <= anclas.indexOf(b) ? [a, b] : [b, a];
       }
@@ -230,7 +238,7 @@ export function tramoDelPar(a: Pick<Ancla, 'codigo'>, b: Pick<Ancla, 'codigo'>):
 /** Los pasillos y el tramo de una geocerca guardada, o nulo si no sale de dos anclas. */
 export function spanDeLaZona(anclas: readonly Ancla[], zona: WarehouseMapZone): SpanDeZona | null {
   const par = anclasDeLaGeocerca(anclas, zona);
-  // Un borde solo de su .1 a su .i; mezclado con otra cosa no es una zona que el robot recorra.
+  // Un borde solo entre su .i y su .1; mezclado con otra cosa no es una zona que el robot recorra.
   if (par && (par[0].seccion || par[1].seccion)) {
     return par[0].seccion === par[1].seccion && tramoDelPar(par[0], par[1]) === 'inf' ? spanDeBorde(par[0].seccion!) : null;
   }

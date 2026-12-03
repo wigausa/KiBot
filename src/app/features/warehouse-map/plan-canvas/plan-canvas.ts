@@ -78,8 +78,11 @@ export type PlanCanvasAction =
   | { tipo: 'quitar-muro'; wallId: string }
   /** Un tramo de borde nuevo, ya con su sitio en la rejilla. */
   | { tipo: 'anadir-borde'; borde: PlanBorde }
-  /** Cambia el código o los racks de un borde, por su código actual. */
-  | { tipo: 'editar-borde'; codigo: string; nuevoCodigo: string; segmentos: number }
+  /**
+   * Cambia el código o los racks de un borde, por su código actual. Con `largoTotal` cambia también
+   * los metros entre su `.1` y su `.i`; `null` lo quita (vuelve a ser racks × 2,74 m).
+   */
+  | { tipo: 'editar-borde'; codigo: string; nuevoCodigo: string; segmentos: number; largoTotal?: number | null }
   | { tipo: 'quitar-borde'; codigo: string }
   /** Cambia la lista entera de cuartos (2026-11-27). */
   | { tipo: 'poner-cuartos'; cuartos: PlanCuarto[] };
@@ -119,6 +122,29 @@ export function celdaDe(
   return { x, y: u.CenterY - u.Length / 2, ancho: medioBloque, fondo: u.Length };
 }
 
+/**
+ * El hueco junto al `.1` de un borde, entre el ancla y el rack del segmento 1 (2026-12-02): es parte
+ * del segmento 1 y se dibuja en la fila de racks. Nulo si el rack llega al `.1`.
+ */
+function huecoDelSegmento1(
+  racks: readonly WarehouseShelvingUnit[],
+  celdas: readonly { x: number; y: number; ancho: number; fondo: number }[],
+  uno: { x: number; y: number } | null,
+  enY: boolean
+): { x: number; y: number; ancho: number; fondo: number; metros: number } | null {
+  const i = racks.findIndex((u) => u.Faces[0]?.Segment === 1);
+  if (i < 0 || uno === null) return null;
+  const c = celdas[i];
+  const [ini, fin, ancla] = enY ? [c.y, c.y + c.fondo, uno.y] : [c.x, c.x + c.ancho, uno.x];
+  const desde = ancla < ini ? ancla : fin;
+  const hasta = ancla < ini ? ini : ancla;
+  const metros = hasta - desde;
+  if (metros < 0.01) return null;
+  return enY
+    ? { x: c.x, y: desde, ancho: c.ancho, fondo: metros, metros }
+    : { x: desde, y: c.y, ancho: metros, fondo: c.fondo, metros };
+}
+
 /** Si un pasillo corre a lo largo de Y (90°, los de la rejilla) y no de X (la franja de un borde horizontal). */
 function vertical(a: Pick<WarehouseAisle, 'Rotation'>): boolean {
   return Math.abs(a.Rotation - 90) < 1;
@@ -145,8 +171,52 @@ export interface GeocercaElegida {
   readonly bordesBloqueados?: readonly string[];
 }
 
-/** El largo por defecto de un rack de un borde vertical (C2), en metros: como en el backend. */
-export const LARGO_DE_RACK_DE_BORDE_VERTICAL = 1.27;
+/**
+ * El largo por defecto de un rack acostado de un borde, en vertical y en horizontal: 9 ft, 2,74 m
+ * (contrato con el ingeniero del robot, 2026-12-02). Un rack es un segmento. Como en el backend
+ * (`WarehousePlanExpander.LargoDeRackDeBorde`).
+ */
+export const LARGO_DE_RACK_DE_BORDE = 2.74;
+
+/** Lo que se tolera al comprobar que los racks caben entre las anclas, como en el backend. */
+const TOLERANCIA_DE_LARGO = 1e-6;
+
+/** Un tramo a lo largo de un borde, en metros desde su `.1`. */
+export interface TramoDeBorde {
+  readonly segmento: number;
+  readonly desde: number;
+  readonly hasta: number;
+}
+
+/**
+ * Cómo se reparte un borde entre su `.1` y su `.i` (2026-12-02), igual que en el backend: cada rack
+ * mide `largoRack` y la fila se alinea desde el `.i`. Lo que sobra hasta `largoTotal` es el `hueco`,
+ * junto al `.1`, y es del segmento 1: el segmento 1 va de 0 a hueco + rack. Todo se cuenta desde el
+ * `.1`. Nulo si los racks no caben en `largoTotal` (el backend lo rechaza).
+ *
+ * <p>C2: 5 racks en 14,4 m dejan un hueco de 0,7 m y el segmento 1 mide 3,44 m.</p>
+ */
+export function filaDeBorde(
+  segmentos: number,
+  largoTotal: number | null = null,
+  largoRack = LARGO_DE_RACK_DE_BORDE
+): { largoTotal: number; hueco: number; segmentos: TramoDeBorde[]; racks: TramoDeBorde[] } | null {
+  const largoRacks = segmentos * largoRack;
+  const total = largoTotal ?? largoRacks;
+  if (segmentos < 1 || total < largoRacks - TOLERANCIA_DE_LARGO) return null;
+  const hueco = Math.max(0, total - largoRacks);
+  const racks = Array.from({ length: segmentos }, (_, i) => ({
+    segmento: i + 1,
+    desde: hueco + i * largoRack,
+    hasta: hueco + (i + 1) * largoRack
+  }));
+  return {
+    largoTotal: total,
+    hueco,
+    racks,
+    segmentos: racks.map((r) => (r.segmento === 1 ? { ...r, desde: 0 } : r))
+  };
+}
 
 /** Un código de borde libre para sugerir: `C1`, `C2`… el primero que no esté en el plano. */
 export function codigoLibre(usados: readonly string[]): string {
@@ -241,10 +311,16 @@ export interface RobotEnElPlano extends PuntoDelRecorrido {
 
 /** Cómo quedó un tramo del recorrido, para pintarlo sobre el eje de su pasillo. */
 export interface TramoDelRecorrido {
-  /** `P18`. */
+  /** `P18`, o `C2` en un tramo de borde. */
   readonly aisleId: string;
-  readonly tramo: 'INFERIOR' | 'SUPERIOR' | string;
+  readonly tramo: 'INFERIOR' | 'SUPERIOR' | 'BORDE' | string;
   readonly estado: 'completo' | 'parcial' | 'pendiente' | 'recorriendo';
+  /**
+   * En un borde, la recta de su `.1` a su `.i` como la manda el backend (`[x, y]` del plano). Sin
+   * ella se toman las anclas `.1` e `.I` de la franja.
+   */
+  readonly p1?: readonly [number, number] | null;
+  readonly pi?: readonly [number, number] | null;
 }
 
 /** Lo que mide la rejilla, para poder dibujar el marco aunque el plano esté vacío. */
@@ -277,6 +353,10 @@ interface Hueco {
   readonly accion: PlanCanvasAction;
   /** Lo que ocuparía la pieza si se suelta aquí, cuando es más que el hueco (un borde). */
   readonly previa?: { x: number; y: number; ancho: number; fondo: number };
+  /** Los racks de un borde dentro de la vista previa, de 2,74 m, alineados desde el `.i`. */
+  readonly previaRacks?: readonly { x: number; y: number; ancho: number; fondo: number }[];
+  /** El hueco junto al `.1` que sobra cuando el largo total es mayor que los racks: es del segmento 1. */
+  readonly previaHueco?: { x: number; y: number; ancho: number; fondo: number } | null;
 }
 
 /** Un bloque de estantería, reconstruido desde las caras que lo forman. */
@@ -506,6 +586,11 @@ export class PlanCanvas {
   protected readonly lineasDeTramo = computed(() => {
     const porPasillo = new Map(this.pasillos().map((a) => [a.AisleId, a]));
     return this.tramos().flatMap((t) => {
+      if (t.p1 && t.pi) {
+        const [x1, y1] = t.p1;
+        const [x2, y2] = t.pi;
+        return [{ id: `${t.aisleId}-${t.tramo}`, estado: t.estado, x1, y1: this.yDe(y1), x2, y2: this.yDe(y2) }];
+      }
       const pasillo = porPasillo.get(t.aisleId);
       if (!pasillo) return [];
       const ancla = (codigo: string) => pasillo.Anchors.find((a) => codigoDeAncla(a) === codigo);
@@ -615,7 +700,11 @@ export class PlanCanvas {
     const pieza = this.arrastrando();
     if (pieza === null) return '';
     if (this.huecoActivo() !== null) return 'Suelta para colocarlo';
-    if (pieza === 'borde') return 'Llévalo encima de los .3, debajo de los .1 o junto a un bloque';
+    if (pieza === 'borde') {
+      return this.filaNueva() === null
+        ? `No caben: ${this.racksNuevos()} racks de 2,74 m miden ${enMetros(this.racksNuevos() * LARGO_DE_RACK_DE_BORDE)}; sube el largo total o quítalo`
+        : 'Llévalo encima de los .3, debajo de los .1 o junto a un bloque';
+    }
     return pieza === 'muro'
       ? 'Llévalo a una zona marcada: junto a un pasillo, arriba o abajo'
       : 'Llévalo a una zona marcada del plano';
@@ -633,7 +722,7 @@ export class PlanCanvas {
     if (this.arrastrando() !== 'borde') return p;
     const extra =
       this.anchoPasillo() +
-      Math.max(this.anchoBloque() / 2, this.racksNuevos() * LARGO_DE_RACK_DE_BORDE_VERTICAL) +
+      Math.max(this.anchoBloque() / 2, this.largoTotalDelNuevo()) +
       this.anchoPasillo();
     return { ...p, Y: p.Y - extra, Depth: p.Depth + 2 * extra };
   });
@@ -861,18 +950,26 @@ export class PlanCanvas {
           ancho: Math.max(...xs) - Math.min(...xs),
           fondo: Math.max(...ys) - Math.min(...ys)
         };
+        const anclas = a.Anchors.map((p) => ({
+          id: `${codigo}.${codigoDeAncla(p)}`,
+          codigo: codigoDeAncla(p).toUpperCase(),
+          texto: `p${codigo}.${codigoDeAncla(p).toLowerCase()}`,
+          x: p.X,
+          y: p.Y
+        }));
+        const uno = anclas.find((p) => p.codigo === '1');
+        const ii = anclas.find((p) => p.codigo === 'I');
         return {
           codigo,
           racks: racks.length,
           vertical: vertical(a),
           caja,
           centro: { x: a.X, y: a.Y },
-          anclas: a.Anchors.map((p) => ({
-            id: `${codigo}.${codigoDeAncla(p)}`,
-            texto: `p${codigo}.${codigoDeAncla(p).toLowerCase()}`,
-            x: p.X,
-            y: p.Y
-          }))
+          anclas,
+          // Se recorre siempre de su .i a su .1 (2026-12-02): es la orden que manda la nube.
+          recorrido: uno && ii ? `${ii.texto} → ${uno.texto}` : '',
+          largoTotal: a.Length,
+          hueco: huecoDelSegmento1(racks, celdas, uno ?? null, vertical(a))
         };
       });
   });
@@ -1051,7 +1148,8 @@ export class PlanCanvas {
   /** Lo que ocuparía el borde bajo el cursor, para verlo entero antes de soltarlo. */
   protected readonly previaActiva = computed(() => {
     const id = this.huecoActivo();
-    return id === null ? null : (this.huecos().find((h) => h.id === id)?.previa ?? null);
+    const hueco = id === null ? null : this.huecos().find((h) => h.id === id);
+    return hueco?.previa ? { ...hueco.previa, racks: hueco.previaRacks ?? [], hueco: hueco.previaHueco ?? null } : null;
   });
 
   // --- tramos de borde (2026-11-26) -----------------------------------------------------------
@@ -1062,6 +1160,16 @@ export class PlanCanvas {
   protected readonly racksNuevos = signal(3);
   /** Cuántos pasillos cubre uno horizontal, contando el primero y el último. */
   protected readonly pasillosQueCubre = signal(4);
+  /** Lo que mide cada rack de un borde, para el texto de ayuda. */
+  protected readonly largoRack = LARGO_DE_RACK_DE_BORDE;
+  /** Los metros entre su `.1` y su `.i`, si son más que los racks (C2: 14,4). Nulo: racks × 2,74 m. */
+  protected readonly largoTotalNuevo = signal<number | null>(null);
+
+  /** Cómo quedaría el borde nuevo; nulo si sus racks no caben en el largo total pedido. */
+  protected readonly filaNueva = computed(() => filaDeBorde(this.racksNuevos(), this.largoTotalNuevo()));
+  private readonly largoTotalDelNuevo = computed(
+    () => this.filaNueva()?.largoTotal ?? this.racksNuevos() * LARGO_DE_RACK_DE_BORDE
+  );
 
   protected readonly codigoSugerido = computed(() => codigoLibre(this.bordesDibujados().map((b) => b.codigo)));
   private readonly codigoDelBorde = computed(() => this.codigoNuevo().trim().toUpperCase() || this.codigoSugerido());
@@ -1078,6 +1186,17 @@ export class PlanCanvas {
   protected ponerPasillosQueCubre(valor: string): void {
     const n = Math.round(Number(valor));
     if (n >= 2 && n <= 40) this.pasillosQueCubre.set(n);
+  }
+
+  /** Vacío deja el largo total en racks × 2,74 m, sin hueco. Admite coma decimal. */
+  protected ponerLargoTotalNuevo(valor: string): void {
+    const limpio = valor.trim().replace(',', '.');
+    if (limpio === '') {
+      this.largoTotalNuevo.set(null);
+      return;
+    }
+    const n = Number(limpio);
+    if (Number.isFinite(n) && n > 0) this.largoTotalNuevo.set(n);
   }
 
   /**
@@ -1097,27 +1216,35 @@ export class PlanCanvas {
     const numerados = this.pasillos()
       .filter((a) => a.Number !== null)
       .sort((a, b) => a.X - b.X);
-    if (numerados.length === 0) return [];
+    const fila = this.filaNueva();
+    // Si los racks no caben en el largo total pedido, no hay dónde ponerlo: el backend lo rechazaría.
+    if (numerados.length === 0 || fila === null) return [];
 
     const m = this.marco();
     const anchoP = this.anchoPasillo();
     const medio = this.anchoBloque() / 2;
     const codigo = this.codigoDelBorde();
     const segmentos = this.racksNuevos();
+    const largoTotal = this.largoTotalNuevo();
+    const total = fila.largoTotal;
     const ocupado = this.bordesDibujados().map((b) => b.caja);
     const libre = (r: { x: number; y: number; ancho: number; fondo: number }) => !ocupado.some((c) => seSolapan(c, r));
     const salida: Hueco[] = [];
+    const conLargo = (borde: PlanBorde): PlanBorde => (largoTotal === null ? borde : { ...borde, largoTotal });
 
-    // Horizontal: la franja pegada a la rejilla y la fila de racks más allá.
+    // Horizontal: la franja pegada a la rejilla y la fila de racks más allá. Como en el backend, el .i
+    // queda a racks × 2,74 m del pasillo de `desde` y el .1 a largoTotal del .i.
     const n = this.pasillosQueCubre();
     const alto = anchoP + medio;
     for (let i = 0; i + n - 1 < numerados.length; i++) {
       const a = numerados[i];
       const b = numerados[i + n - 1];
       const rango = { desde: a.Number as number, hasta: b.Number as number };
+      const x1 = a.X + segmentos * LARGO_DE_RACK_DE_BORDE - total;
       for (const lado of ['sobre', 'bajo'] as const) {
         const y = lado === 'sobre' ? m.total : -alto;
-        const previa = { x: a.X, y, ancho: b.X - a.X, fondo: alto };
+        const yRacks = lado === 'sobre' ? m.total + anchoP : -alto;
+        const previa = { x: x1, y, ancho: total, fondo: alto };
         if (!libre(previa)) continue;
         salida.push({
           id: `borde-${lado}-${rango.desde}`,
@@ -1126,34 +1253,42 @@ export class PlanCanvas {
           ancho: this.paso(),
           fondo: alto,
           previa,
-          accion: { tipo: 'anadir-borde', borde: { codigo, [lado]: rango, segmentos } }
+          previaRacks: fila.racks.map((r) => ({ x: x1 + r.desde, y: yRacks, ancho: r.hasta - r.desde, fondo: medio })),
+          previaHueco: fila.hueco > 0 ? { x: x1, y: yRacks, ancho: fila.hueco, fondo: medio } : null,
+          accion: { tipo: 'anadir-borde', borde: conLargo({ codigo, [lado]: rango, segmentos }) }
         });
       }
     }
 
-    // Vertical: bajo o sobre un bloque entre dos pasillos, en la mitad que da al pasillo elegido.
-    const largo = segmentos * LARGO_DE_RACK_DE_BORDE_VERTICAL;
+    // Vertical: bajo o sobre un bloque entre dos pasillos, en la mitad que da al pasillo elegido. El .i
+    // queda junto a la rejilla y el .1 lejos, a largoTotal de él.
     const conBloque = (c: Columna) =>
       this.bloques().some((bl) => bl.x + bl.ancho / 2 > c.x && bl.x + bl.ancho / 2 < c.x + c.ancho);
     for (const c of this.columnas()) {
       if (typeof c.donde === 'string' || c.deMuro || !conBloque(c)) continue;
       const par = c.donde as readonly [number, number];
       for (const lado of ['bajoBloque', 'sobreBloque'] as const) {
-        const y = lado === 'bajoBloque' ? -anchoP - largo : m.total + anchoP;
+        const bajo = lado === 'bajoBloque';
+        const y = bajo ? -anchoP - total : m.total + anchoP;
+        // De metros desde el .1 a la Y del plano: abajo el .1 es lo más bajo; arriba, lo más alto.
+        const tramoEnY = (desde: number, hasta: number) =>
+          bajo ? { y: y + desde, fondo: hasta - desde } : { y: y + total - hasta, fondo: hasta - desde };
         for (const hacia of par) {
           const x = hacia === par[0] ? c.x : c.x + c.ancho / 2;
-          const previa = { x, y, ancho: c.ancho / 2, fondo: largo };
+          const previa = { x, y, ancho: c.ancho / 2, fondo: total };
           if (!libre(previa)) continue;
           salida.push({
             id: `borde-${lado}-${par[0]}-${par[1]}-${hacia}`,
             x,
             y,
             ancho: c.ancho / 2,
-            fondo: largo,
+            fondo: total,
             previa,
+            previaRacks: fila.racks.map((r) => ({ x, ancho: c.ancho / 2, ...tramoEnY(r.desde, r.hasta) })),
+            previaHueco: fila.hueco > 0 ? { x, ancho: c.ancho / 2, ...tramoEnY(0, fila.hueco) } : null,
             accion: {
               tipo: 'anadir-borde',
-              borde: { codigo, [lado]: [par[0], par[1]], caraHacia: hacia, segmentos }
+              borde: conLargo({ codigo, [lado]: [par[0], par[1]], caraHacia: hacia, segmentos })
             }
           });
         }
@@ -1210,6 +1345,17 @@ export class PlanCanvas {
     if (!limpio || segmentos < 1) return;
     this.accion.emit({ tipo: 'editar-borde', codigo, nuevoCodigo: limpio, segmentos });
     if (limpio !== codigo) this.bordeActivo.set(limpio);
+  }
+
+  /**
+   * Cambia los metros entre el `.1` y el `.i` de un borde. Vacío los quita (racks × 2,74 m). Si los
+   * racks no caben, no se pide: el backend lo rechazaría.
+   */
+  protected editarLargoTotal(codigo: string, segmentos: number, valor: string): void {
+    const limpio = valor.trim().replace(',', '.');
+    const largoTotal = limpio === '' ? null : Number(limpio);
+    if (largoTotal !== null && (!Number.isFinite(largoTotal) || filaDeBorde(segmentos, largoTotal) === null)) return;
+    this.accion.emit({ tipo: 'editar-borde', codigo, nuevoCodigo: codigo, segmentos, largoTotal });
   }
 
   protected quitarBorde(codigo: string): void {

@@ -126,13 +126,14 @@ export class RobotTrackStore implements OnDestroy {
       .map<TramoDelRecorrido>((x) => ({
         aisleId: x.AisleId!,
         tramo: x.Tramo,
-        estado: x.Status?.toUpperCase() === 'COMPLETO' ? 'completo' : 'parcial'
+        estado: x.Status?.toUpperCase() === 'COMPLETO' ? 'completo' : 'parcial',
+        // Un borde trae la recta de su .1 a su .i; un pasillo se dibuja por sus anclas.
+        ...(x.P1 && x.Pi ? { p1: x.P1, pi: x.Pi } : {})
       }));
 
-    const enCurso = this.actual()?.MissionTramo?.split('-');
-    if (enCurso?.length === 2 && (this.abierto() || t !== null)) {
-      const [numero, tramo] = enCurso;
-      const aisleId = `P${numero}`;
+    const enCurso = tramoDeMision(this.actual());
+    if (enCurso && (this.abierto() || t !== null)) {
+      const { aisleId, tramo } = enCurso;
       if (!hechos.some((h) => h.aisleId === aisleId && h.tramo.toUpperCase() === tramo.toUpperCase()))
         hechos.push({ aisleId, tramo, estado: 'recorriendo' });
     }
@@ -307,4 +308,21 @@ export class RobotTrackStore implements OnDestroy {
 
 function conInstante(puntos: readonly RobotTrackPoint[]): Punto[] {
   return puntos.map((p) => ({ ...p, t: Date.parse(p.T) })).sort((a, b) => a.t - b.t);
+}
+
+/**
+ * El tramo que está recorriendo según el latido: de `MissionAisleId` si el backend lo manda, o de
+ * `MissionTramo` sin suponer un número (`22-INFERIOR` → `P22`; `C2-BORDE` → `C2`). Nulo si no hay o
+ * no se entiende.
+ */
+export function tramoDeMision(
+  p: Pick<RobotTrackPoint, 'MissionTramo' | 'MissionAisleId'> | null | undefined
+): { aisleId: string; tramo: string } | null {
+  const mision = (p?.MissionTramo ?? '').trim();
+  const corte = mision.lastIndexOf('-');
+  if (corte <= 0 || corte === mision.length - 1) return null;
+  const codigo = mision.slice(0, corte).toUpperCase();
+  const tramo = mision.slice(corte + 1).toUpperCase();
+  const aisleId = p?.MissionAisleId || (/^\d+$/.test(codigo) ? `P${codigo}` : codigo);
+  return { aisleId, tramo };
 }

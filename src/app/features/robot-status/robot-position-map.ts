@@ -6,7 +6,7 @@ import { KiBotErrorState } from '../../shared/ui/kibot-error-state/kibot-error-s
 import { KiBotLoadingIndicator } from '../../shared/ui/kibot-loading-indicator/kibot-loading-indicator';
 import { rejillaDelMapa } from '../box-search/box-search';
 import { RobotApiService } from '../robot/robot-api.service';
-import { RobotPosition, textoDeEstado, tramoTexto } from '../robot/robot.models';
+import { direccionDeBorde, esTramoBorde, RobotPosition, seccionDe, textoDeEstado, tramoTexto } from '../robot/robot.models';
 import { PlanCanvas, RobotEnElPlano, zonasPintadasDe } from '../warehouse-map/plan-canvas/plan-canvas';
 import { WarehouseMap } from '../warehouse-map/warehouse-map.models';
 import { Async } from '../warehouse-map/warehouse-map.store';
@@ -141,10 +141,14 @@ export class RobotPositionMap implements OnDestroy {
     });
   }
 
-  /** «Pasillo 26 · tramo superior · segmento 4», «En el corredor» o «En el dock». */
+  /** «Pasillo 26 · tramo superior · segmento 4», «Borde C2 · segmento 3», «En el corredor» o «En el dock». */
   protected donde(p: RobotPosition): string {
     if (p.Zone === 'DOCK') return 'En el dock';
     if (p.Zone === 'CORRIDOR') return 'En el corredor';
+    const borde = seccionDe(p);
+    if (borde) return direccionDeBorde(borde, p.Segment);
+    // Un borde sin código (un backend que aún no manda Section): sin pasillo que nombrar.
+    if (p.Aisle === null && esTramoBorde(p.Tramo)) return p.Segment !== null ? `En un borde · segmento ${p.Segment}` : 'En un borde';
     const partes = [
       p.Aisle !== null ? `Pasillo ${p.Aisle}` : null,
       p.Tramo ? `tramo ${tramoTexto(p.Tramo).toLowerCase()}` : null,

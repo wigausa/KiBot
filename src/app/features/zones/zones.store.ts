@@ -338,7 +338,8 @@ export class ZonesStore {
   }
 
   /**
-   * Un tramo de borde como zona, pulsándolo en el plano o en la lista: entra entero, de su .1 a su .i.
+   * Un tramo de borde como zona, pulsándolo en el plano o en la lista: entra entero y se recorre de su
+   * .i a su .1.
    * Pulsar el mismo otra vez lo suelta.
    */
   elegirBorde(codigo: string): void {

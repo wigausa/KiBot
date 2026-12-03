@@ -18,6 +18,7 @@ import {
   RobotInventoryBoxes,
   RobotInventoryZoneCount,
   RobotStatusView,
+  RobotInventoryRun,
   RobotTrack,
   textoDeRechazo
 } from './robot.models';
@@ -235,6 +236,11 @@ export class RobotApiService {
   /** Pausar, Reanudar, Cancelar o Volver al dock de una búsqueda. */
   ordenDeBusqueda(searchId: string, accion: 'pause' | 'resume' | 'cancel' | 'rth'): Promise<RobotSearch> {
     return firstValueFrom(this.http.post<RobotSearch>(`${this.baseUrl}/robot/search/${searchId}/${accion}`, {}));
+  }
+
+  /** Los recorridos del inventario, abierto o cerrado: el abierto primero y luego del más reciente al más antiguo. */
+  recorridosDelInventario(idInventory: string): Promise<RobotInventoryRun[]> {
+    return firstValueFrom(this.http.get<RobotInventoryRun[]>(`${this.baseUrl}/inventory/${idInventory}/robot/runs`));
   }
 
   /**

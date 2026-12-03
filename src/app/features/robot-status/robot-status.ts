@@ -15,6 +15,7 @@ import {
   textoDeEstado,
   textoDeLocalizacion,
   textoDePausa,
+  textoDeDescuadre,
   ubicacionDe
 } from '../robot/robot.models';
 import { RobotStatusStore } from './robot-status.store';
@@ -42,6 +43,7 @@ export class RobotStatus implements OnInit {
   protected readonly textoDeAviso = textoDeAviso;
   protected readonly estadoGrave = estadoGrave;
   protected readonly ubicacionDe = ubicacionDe;
+  protected readonly textoDeDescuadre = textoDeDescuadre;
   protected readonly haceCuanto = haceCuanto;
   protected readonly textoDePausa = textoDePausa;
   protected readonly textoDeLocalizacion = textoDeLocalizacion;

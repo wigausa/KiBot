@@ -48,6 +48,16 @@ export function pasillosDelBorde(b: PlanBorde): number[] {
   ];
 }
 
+/**
+ * Un borde con su `largoTotal` cambiado: `undefined` lo deja como estaba y `null` lo quita (vuelve a
+ * ser racks × 2,74 m, sin hueco).
+ */
+function conLargoTotal(b: PlanBorde, largoTotal: number | null | undefined): PlanBorde {
+  if (largoTotal === undefined) return b;
+  const { largoTotal: _antes, ...resto } = b;
+  return largoTotal === null ? resto : { ...resto, largoTotal };
+}
+
 /** Un borde con todos sus números de pasillo corridos `n`: lo que pasa al añadir uno a la izquierda. */
 export function bordeCorrido(b: PlanBorde, n: number): PlanBorde {
   const r = (x?: { desde: number; hasta: number; tramos?: PlanRangoDePasillos['tramos'] }) =>
@@ -439,7 +449,7 @@ export class WarehouseMap {
             ...plan,
             bordes: (plan.bordes ?? []).map((b) =>
               b.codigo.toUpperCase() === accion.codigo.toUpperCase()
-                ? { ...b, codigo: accion.nuevoCodigo, segmentos: accion.segmentos }
+                ? conLargoTotal({ ...b, codigo: accion.nuevoCodigo, segmentos: accion.segmentos }, accion.largoTotal)
                 : b
             )
           },

@@ -137,7 +137,11 @@
                   <dd>{{ p.T | date: 'HH:mm:ss' }}</dd>
                 </dl>
               } @else {
-                <p class="dato">Todavía no hay puntos de este recorrido: el robot no ha mandado latidos ni lecturas.</p>
+                @if (store.abierto()) {
+                  <p class="dato">Todavía no hay puntos de este recorrido: el robot no ha mandado latidos ni lecturas.</p>
+                } @else {
+                  <p class="aviso">No quedan puntos de este recorrido: sus latidos y lecturas se guardan 30 días. En el plano se ven los tramos que recorrió.</p>
+                }
               }
 
               <h2 class="panel__titulo">Tramos</h2>
@@ -145,10 +149,10 @@
                 <p class="dato">Ninguno terminado todavía.</p>
               } @else {
                 <ul class="tramos">
-                  @for (t of r.value.Tramos; track t.Aisle + t.Tramo) {
+                  @for (t of r.value.Tramos; track (t.AisleId ?? t.Aisle) + t.Tramo) {
                     <li class="tramos__fila">
                       <span class="tramos__marca" [class.tramos__marca--completo]="t.Status?.toUpperCase() === 'COMPLETO'"></span>
-                      Pasillo {{ t.Aisle }} · {{ t.Tramo.toLowerCase() }}
+                      {{ tramoTexto(t) }}
                       <span class="dato">{{ t.CoveredAt | date: 'HH:mm' }}</span>
                     </li>
                   }

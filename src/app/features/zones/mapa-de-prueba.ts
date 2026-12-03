@@ -75,24 +75,30 @@ export function mapaDePrueba(zonas: WarehouseMap['Zones'] = []): WarehouseMap {
 
 /**
  * El mismo plano con un **tramo de borde** `C1` encima de los `.3`, de P1 a P3 (2026-11-26): una
- * franja horizontal en y = 19.3 y dos racks acostados de una cara, con la cara hacia abajo.
+ * franja horizontal en y = 19.3, de 7,12 m entre `pC1.1` (x = 0) y `pC1.i` (x = 7,12), y dos racks
+ * acostados de una cara, con la cara hacia abajo. Como pide el robot (2026-12-02): cara `B`, racks de
+ * 2,74 m alineados desde el `.i` y un hueco de 1,64 m junto al `.1` que es del segmento 1.
  */
 export function mapaConBorde(zonas: WarehouseMap['Zones'] = []): WarehouseMap {
   const mapa = mapaDePrueba(zonas);
   const yFranja = 18.5 + 0.8;
   const yCara = 18.5 + 1.6;
-  const largo = 7.12 / 2;
-  const acostado = (s: number): WarehouseShelvingUnit => ({
-    RackId: `C1-0${s}`,
-    Name: `Borde C1 ${s}`,
-    Length: largo,
-    Levels: 4,
-    Slots: 1,
-    CenterX: (s - 0.5) * largo,
-    CenterY: yCara + 0.49,
-    Rotation: 90,
-    Faces: [{ Side: 'left', X: (s - 0.5) * largo, Y: yCara, AisleId: 'C1', GridSide: 'A', Tramo: 'BORDE', Segment: s }]
-  });
+  const largo = 2.74;
+  const xI = 7.12;
+  const acostado = (s: number): WarehouseShelvingUnit => {
+    const x = xI - (2 - s + 0.5) * largo;
+    return {
+      RackId: `C1-0${s}`,
+      Name: `Borde C1 ${s}`,
+      Length: largo,
+      Levels: 4,
+      Slots: 1,
+      CenterX: x,
+      CenterY: yCara + 0.49,
+      Rotation: 90,
+      Faces: [{ Side: 'left', X: x, Y: yCara, AisleId: 'C1', GridSide: 'B', Tramo: 'BORDE', Segment: s }]
+    };
+  };
   return {
     ...mapa,
     Aisles: [

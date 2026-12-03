@@ -250,6 +250,16 @@
                         {{ ack.Status === 'NO_RESPONSE' ? textoDeRechazo('NO_RESPONSE') : textoDeRechazo(ack.Reason) }}{{ ack.Detail ? ': ' + ack.Detail : '' }}
                       </p>
                     }
+                    <!-- Lo que el robot entendió de la orden (M2): para compararlo con lo pedido. -->
+                    @if (textoDeResolved(ack.Resolved); as entendio) {
+                      <p class="dato">Entendió: {{ entendio }}</p>
+                    }
+                    @if (sentidoDeBordeInesperado(ack.Resolved)) {
+                      <p class="aviso">
+                        El robot respondió que recorrerá el borde en sentido {{ ack.Resolved?.Direction }}; la nube pide siempre
+                        de .i a .1 (BAJA).
+                      </p>
+                    }
                   }
                 }
               }
